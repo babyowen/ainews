@@ -24,7 +24,6 @@
       "endpoint": "http://api.agent-router.cn/v1/chat/completions",
       "contextWindow": 1000000,
       "maxOutputTokens": 393216,
-      "requestMaxTokens": 65536,
       "thinking": {
         "type": "enabled"
       },
