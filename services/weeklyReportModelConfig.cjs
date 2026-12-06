@@ -48,9 +48,12 @@ function buildDeepSeekChatPayload(modelConfig, messages, stream = false, extra =
   const payload = {
     model: modelConfig.model,
     messages,
-    stream,
-    max_tokens: modelConfig.requestMaxTokens || 32768
+    stream
   };
+
+  if (modelConfig.requestMaxTokens !== undefined) {
+    payload.max_tokens = modelConfig.requestMaxTokens;
+  }
 
   if (modelConfig.thinking) {
     payload.thinking = modelConfig.thinking;

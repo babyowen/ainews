@@ -19,14 +19,15 @@ test('all public model choices resolve to the verified supplier ID without expos
   }
 });
 
-test('automatic reports use reasoning Pro while manual and policy defaults stay on Flash', () => {
+test('automatic reports use reasoning Pro with the gateway default output budget', () => {
   const automatic = getAutomaticReportModel();
   assert.equal(automatic.key, 'deepseek-v4-pro-0813');
   assert.equal(getWeeklyReportModel(automatic.key).model, 'deepseek-v4-pro-0813');
-  const payload = buildDeepSeekChatPayload(automatic, [{ role: 'user', content: '生成周报' }]);
+  const payload = buildDeepSeekChatPayload(automatic, [{ role: 'user', content: '生成周报' }], true);
   assert.equal(payload.model, 'deepseek-v4-pro-0813');
+  assert.equal(payload.stream, true);
   assert.deepEqual(payload.thinking, { type: 'enabled' });
-  assert.equal(payload.max_tokens, 65536);
+  assert.equal(Object.hasOwn(payload, 'max_tokens'), false);
   assert.equal(Object.hasOwn(payload, 'temperature'), false);
   assert.equal(getWeeklyReportModel().model, 'DeepSeek-V4.1-Flash');
 });
