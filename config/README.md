@@ -1,6 +1,6 @@
 # 模型与提示词配置
 
-全站统一使用 Agent Router 提供的 **DeepSeek V4.1 Flash**，用户无需选择模型。
+手动报告和其他分析默认使用 DeepSeek V4.1 Flash 1214，自动周报使用 DeepSeek V4 Pro。两者均由 Agent Router 提供。
 
 ## 默认层与运行时层
 
@@ -27,12 +27,12 @@ Issue #22 之后，配置分为两层：
 
 `config/weekly-report-models.json` 是所有生成入口的模型配置来源，包括手动/自动周报、周报修改、政策提取/比对、地区政策报告及通用 LLM 服务。原 `llm-config.json` 已移除，避免配置互不生效。
 
-- `model`: 供应商实际模型 ID，目前为 `DeepSeek-V4.1-Flash`，大小写不可随意更改。
+- `model`: 供应商实际模型 ID，Flash 为 `deepseek-v4.1-flash-1214`，Pro 为 `deepseek-v4-pro-0813`，大小写不可随意更改。
 - `apiKey`: 保存密钥的环境变量名称，目前为 `AGENT_ROUTER_API_KEY`；配置文件不保存密钥。
 - `endpoint`: 完整 Chat Completions 地址。
-- `requestMaxTokens`: 实际请求输出预算，目前为 32768。
+- `requestMaxTokens`: 实际请求输出预算，Flash 为 32768，Pro 使用网关默认值。
 - `maxOutputTokens` / `contextWindow`: 供应商模型列表提供的能力元数据，不代表每次请求使用整个上限。
-- `thinking`: 当前关闭思考，避免政策提取额度被思考过程耗尽。
+- `thinking`: Flash 关闭思考，自动周报的 Pro 开启思考。
 
 在本机和服务器的 `.env` 中分别配置：
 
@@ -48,7 +48,7 @@ AGENT_ROUTER_API_KEY=
 
 政策提取使用 JSON 模式、关闭思考和 32768 token 预算。仅 JSON 语法/结构错误进行一次格式修复；空正文、截断、鉴权失败不会伪装成成功。无有效政策时不进入比对。流式报告只有完整结束且正文非空才允许保存。
 
-旧自动任务中的 `deepseek-v4-pro` / `deepseek-v4-flash` 等模型 key 在运行时兼容映射到新模型；关键词开关、提示词、评分阈值、摘要设置保持原值。旧 KIMI/硅基流动路由作为兼容入口调用同一模型。历史报告的模型记录不改写。
+旧请求中的 `deepseek-v4.1-flash` / `deepseek-v4-pro` / `deepseek-v4-flash` 等模型 key 在运行时兼容映射到默认 Flash 模型；关键词开关、提示词、评分阈值、摘要设置保持原值。旧 KIMI/硅基流动路由作为兼容入口调用同一模型。历史报告的模型记录不改写。
 
 ## 提示词
 

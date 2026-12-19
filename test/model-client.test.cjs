@@ -20,7 +20,7 @@ test('checks live model availability before posting and uses only the configured
     assert.equal(options.headers.Authorization, 'Bearer test-key-not-a-real-secret');
     assert.equal(options.redirect, 'error');
     if (url.endsWith('/models')) return models();
-    assert.equal(JSON.parse(options.body).model, 'DeepSeek-V4.1-Flash');
+    assert.equal(JSON.parse(options.body).model, 'deepseek-v4.1-flash-1214');
     return jsonResponse(ok('完整正文'));
   } });
   assert.equal(text, '完整正文');

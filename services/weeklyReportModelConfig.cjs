@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 const CONFIG_PATH = path.join(__dirname, '../config/weekly-report-models.json');
-const LEGACY_MODEL_KEYS = new Set(['deepseek-v4-flash', 'deepseek-v4-pro', 'deepseek-r1', 'kimi-k2', 'openai-gpt4', 'claude-3-opus']);
+const LEGACY_MODEL_KEYS = new Set(['deepseek-v4-flash', 'deepseek-v4.1-flash', 'DeepSeek-V4.1-Flash', 'deepseek-v4-pro', 'deepseek-r1', 'kimi-k2', 'openai-gpt4', 'claude-3-opus']);
 
 function loadWeeklyReportModelConfig() {
   const raw = fs.readFileSync(CONFIG_PATH, 'utf8');

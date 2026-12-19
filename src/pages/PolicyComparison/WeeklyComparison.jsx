@@ -1482,7 +1482,7 @@ const WeeklyComparison = () => {
           {isResultReady && renderExportCapabilityBar()}
         </div>
       </div>
-      <div className="weekly-model-note">分析模型：{policyModels.find(model => model.isDefault)?.label || 'DeepSeek V4.1 Flash'}</div>
+      <div className="weekly-model-note">分析模型：{policyModels.find(model => model.isDefault)?.label || 'DeepSeek V4.1 Flash 1214'}</div>
 
       {error && (
         <div className="error-banner" style={{

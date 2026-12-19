@@ -2,7 +2,7 @@
 
 ## 当前模型分工
 
-当前所有入口仍通过 Agent Router 和共享客户端调用，`config/weekly-report-models.json` 分别定义 `defaultModelKey`（Flash，用于手动报告及其他分析）和 `autoReportModelKey`（Pro，自动周报开启思考）。下文单模型步骤为2026-09-22首次迁移记录，后续发布不得据此把自动任务改回Flash。现行运维见[自动周报](auto-weekly-report.md)和[部署手册](deployment-gitee.md)。
+当前所有入口仍通过 Agent Router 和共享客户端调用，`config/weekly-report-models.json` 分别定义 `defaultModelKey`（`deepseek-v4.1-flash-1214`，用于手动报告及其他分析）和 `autoReportModelKey`（Pro，自动周报开启思考）。下文单模型步骤为2026-09-22首次迁移记录，后续发布不得据此把自动任务改回Flash。现行运维见[自动周报](auto-weekly-report.md)和[部署手册](deployment-gitee.md)。
 
 ## 2026-09-22 迁移变更（历史）
 

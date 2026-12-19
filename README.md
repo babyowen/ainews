@@ -21,4 +21,4 @@ npm run build
 - [部署与配置保护](docs/deployment-gitee.md)：保留生产自定义提示词、用户、政策历史和业务数据。
 - [开发约定](CLAUDE.md)。
 
-模型以 `config/weekly-report-models.json` 为准：自动周报使用 DeepSeek V4 Pro；手动及其他分析默认使用 Flash。配置与提示词通过 `configStore` / `promptStore` 读取，管理端修改只写运行时覆盖。
+模型以 `config/weekly-report-models.json` 为准：自动周报使用 DeepSeek V4 Pro；手动及其他分析默认使用 `deepseek-v4.1-flash-1214`。配置与提示词通过 `configStore` / `promptStore` 读取，管理端修改只写运行时覆盖。

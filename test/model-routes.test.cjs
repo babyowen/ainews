@@ -85,11 +85,11 @@ test('manual and legacy KIMI/SiliconFlow report routes use the unified model and
     const app = loadApp();
     const res = await app.request(route, reportBody);
     assert.equal(res.statusCode, 200);
-    assert.equal(app.calls[0].options.modelConfig.model, 'DeepSeek-V4.1-Flash');
+    assert.equal(app.calls[0].options.modelConfig.model, 'deepseek-v4.1-flash-1214');
     assert.match(app.calls[0].messages[1].content, /本次报告期严格为 2026-09-13 至 2026-09-19/);
     assert.ok(app.calls[0].messages[1].content.indexOf('测试政策正文') < app.calls[0].messages[1].content.indexOf('【出稿前必须完成的核对'));
-    assert.equal(app.writes[0][4], 'DeepSeek-V4.1-Flash');
-    assert.equal(res.data.debug.model, 'DeepSeek V4.1 Flash');
+    assert.equal(app.writes[0][4], 'deepseek-v4.1-flash-1214');
+    assert.equal(res.data.debug.model, 'DeepSeek V4.1 Flash 1214');
   }
 });
 
@@ -136,7 +136,7 @@ test('policy extraction/compare reject empty inputs and use unified configuratio
   assert.equal(app.calls[0].options.modelConfig.provider, 'agent-router');
   res = await app.request('/api/policy/compare', { extractedPolicy: policy, currentPolicy: policy });
   assert.equal(res.statusCode, 200);
-  assert.equal(res.data.debug.modelId, 'DeepSeek-V4.1-Flash');
+  assert.equal(res.data.debug.modelId, 'deepseek-v4.1-flash-1214');
   assert.equal(app.writes.length, 0);
 });
 
@@ -150,7 +150,7 @@ test('region reports retain filtering and route the actual generation to the uni
     manualOverrides: { 1: true },
   });
   assert.equal(res.statusCode, 200, JSON.stringify(res.data));
-  assert.equal(res.data.meta.modelName, 'DeepSeek-V4.1-Flash');
+  assert.equal(res.data.meta.modelName, 'deepseek-v4.1-flash-1214');
   assert.equal(app.calls[0].options.modelConfig.provider, 'agent-router');
 });
 
@@ -191,7 +191,7 @@ test('unified generation routes consume runtime prompts without modifying Git de
     const preview=await app.request('/api/policy/region-report/news',regionInput,'get');
     await app.request('/api/policy/region-report/generate', { previewHash:preview.data.previewHash, startDate: '2026-09-13', endDate: '2026-09-19', regions: [{ name: '南京', level: 'city' }], manualOverrides: { 1: true } });
     assert.ok(app.calls.at(-1).messages[0].content.startsWith('RUNTIME_REGION'));
-    assert.ok(app.calls.every(call => call.options.modelConfig.model === 'DeepSeek-V4.1-Flash'));
+    assert.ok(app.calls.every(call => call.options.modelConfig.model === 'deepseek-v4.1-flash-1214'));
     assert.equal(fs.readFileSync(path.join(configDir, 'prompts.md'), 'utf8'), defaultWeekly);
   } finally { fs.rmSync(configDir, { recursive: true, force: true }); }
 });
@@ -306,13 +306,13 @@ test('preview is byte-identical to the selected runtime template and model used 
 
 test('explicit model selection keeps its original thinking settings and registry intact',async()=>{
   const {getWeeklyReportModel}=require('../services/weeklyReportModelConfig.cjs');
-  const original=getWeeklyReportModel('deepseek-v4.1-flash');
+  const original=getWeeklyReportModel('deepseek-v4.1-flash-1214');
   assert.equal(original.thinking.type,'disabled');
   for(const [keyword,expected] of [['江苏机关事务','disabled'],['公积金','disabled']]){
     const app=loadApp();
-    await app.request('/api/generate-report',{...reportBody,keyword,modelKey:'deepseek-v4.1-flash',selectedNews:[governmentArticle]});
+    await app.request('/api/generate-report',{...reportBody,keyword,modelKey:'deepseek-v4.1-flash-1214',selectedNews:[governmentArticle]});
     assert.equal(app.calls[0].options.modelConfig.thinking.type,expected);
     assert.equal(app.calls[0].options.modelConfig.model,original.model);
   }
-  assert.deepEqual(getWeeklyReportModel('deepseek-v4.1-flash'),original);
+  assert.deepEqual(getWeeklyReportModel('deepseek-v4.1-flash-1214'),original);
 });

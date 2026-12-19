@@ -20,7 +20,8 @@ const ReportGenerator = () => {
   
   // 获取模型简称
   const getModelShortName = (modelName) => {
-    if (!modelName) return 'DeepSeek V4.1 Flash';
+    if (!modelName) return 'DeepSeek V4.1 Flash 1214';
+    if (/deepseek[- ]v4\.1[- ]flash[- ]1214/i.test(modelName)) return 'DeepSeek V4.1 Flash 1214';
     if (/deepseek[- ]v4\.1[- ]flash/i.test(modelName)) return 'DeepSeek V4.1 Flash';
     if (modelName.includes('deepseek-v4-flash')) return 'DeepSeek V4 Flash';
     if (modelName.includes('deepseek-v4-pro')) return 'DeepSeek V4 Pro';
@@ -77,7 +78,7 @@ const ReportGenerator = () => {
   const [lastRawSseLine, setLastRawSseLine] = useState('');
   const [canRetry, setCanRetry] = useState(false);
   const [lastRequestParams, setLastRequestParams] = useState(null);
-  const [currentModel, setCurrentModel] = useState('DeepSeek V4.1 Flash'); // 当前使用的模型
+  const [currentModel, setCurrentModel] = useState('DeepSeek V4.1 Flash 1214'); // 当前使用的模型
   const eventSourceRef = useRef(null);
 
   // 测试用的模拟周报内容
@@ -884,7 +885,7 @@ const ReportGenerator = () => {
     setStreamingContent('');
     setStreamingReasoning('');
     setStreamingStatus('🚀 准备开始生成周报...');
-    const modelName = selectedModel?.label || 'DeepSeek V4.1 Flash';
+    const modelName = selectedModel?.label || 'DeepSeek V4.1 Flash 1214';
     setCurrentModel(modelName);
     setDebugInfo(null);
     setShowModelMessage(false);
@@ -988,7 +989,7 @@ const ReportGenerator = () => {
     setStreamingStatus('🔄 重新开始生成周报...');
     setDebugInfo(null);
     setShowModelMessage(false);
-    const retryModelName = retryModel?.label || 'DeepSeek V4.1 Flash';
+    const retryModelName = retryModel?.label || 'DeepSeek V4.1 Flash 1214';
     setCurrentModel(retryModelName);
     // Only the server knows the effective template, source context and editorial rules.
 
@@ -1304,19 +1305,6 @@ const ReportGenerator = () => {
         const month = String(date.getMonth() + 1).padStart(2, '0');
         const day = String(date.getDate()).padStart(2, '0');
         return `${month}/${day}`;
-      };
-
-      // 获取模型简称
-      const getModelShortName = (modelName) => {
-        if (!modelName) return 'DeepSeek V4.1 Flash';
-    if (/deepseek[- ]v4\.1[- ]flash/i.test(modelName)) return 'DeepSeek V4.1 Flash';
-        if (modelName.includes('deepseek-v4-flash')) return 'DeepSeek V4 Flash';
-        if (modelName.includes('deepseek-v4-pro')) return 'DeepSeek V4 Pro';
-        if (modelName.includes('deepseek')) return 'DeepSeek R1';
-        if (modelName.includes('KIMI') || modelName.includes('kimi')) return 'KIMI K2';
-        if (modelName.includes('gpt')) return 'GPT-4';
-        if (modelName.includes('claude')) return 'Claude 3';
-        return modelName;
       };
 
       // 创建文档
@@ -1734,7 +1722,7 @@ const ReportGenerator = () => {
               <div className="generate-sub-panel">
                 <div className="generate-sub-title">生成模型</div>
                 <div className="model-action-row">
-                  <span>{weeklyReportModels.find(model => model.isDefault)?.label || 'DeepSeek V4.1 Flash'}</span>
+                  <span>{weeklyReportModels.find(model => model.isDefault)?.label || 'DeepSeek V4.1 Flash 1214'}</span>
                   <button
                     onClick={() => handleGenerateReport()}
                     disabled={isGeneratingReport || selectedNews.length === 0}
@@ -1831,7 +1819,7 @@ const ReportGenerator = () => {
                   <span>🔑 关键词: {selectedKeyword}</span>
                   <span>📅 时间范围: {formatDate(startDate)} ~ {formatDate(endDate)}</span>
                   <span>📰 新闻数量: {selectedNews.length} 条</span>
-                  <span>🤖 模型: {debugInfo?.model || 'DeepSeek V4.1 Flash'}</span>
+                  <span>🤖 模型: {debugInfo?.model || 'DeepSeek V4.1 Flash 1214'}</span>
                   {debugInfo && (
                     <button 
                       className="view-prompts-btn"

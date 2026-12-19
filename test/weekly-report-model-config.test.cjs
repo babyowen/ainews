@@ -5,7 +5,7 @@ const { getWeeklyReportModel, getAutomaticReportModel, listWeeklyReportModels, b
 test('all public model choices resolve to the verified supplier ID without exposing credentials', () => {
   const list = listWeeklyReportModels();
   assert.equal(list.length, 2);
-  assert.equal(list[0].model, 'DeepSeek-V4.1-Flash');
+  assert.equal(list[0].model, 'deepseek-v4.1-flash-1214');
   assert.equal(list[0].provider, 'agent-router');
   assert.equal(list[0].isDefault, true);
   assert.equal(Object.hasOwn(list[0], 'apiKey'), false);
@@ -29,12 +29,13 @@ test('automatic reports use reasoning Pro with the gateway default output budget
   assert.deepEqual(payload.thinking, { type: 'enabled' });
   assert.equal(Object.hasOwn(payload, 'max_tokens'), false);
   assert.equal(Object.hasOwn(payload, 'temperature'), false);
-  assert.equal(getWeeklyReportModel().model, 'DeepSeek-V4.1-Flash');
+  assert.equal(getWeeklyReportModel().model, 'deepseek-v4.1-flash-1214');
 });
 
 test('saved legacy task keys resolve to the unified model; unknown keys fail explicitly', () => {
-  for (const key of ['deepseek-v4-pro', 'deepseek-v4-flash', 'kimi-k2', undefined]) {
-    assert.equal(getWeeklyReportModel(key).key, 'deepseek-v4.1-flash');
+  for (const key of ['deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v4.1-flash', 'DeepSeek-V4.1-Flash', 'kimi-k2', undefined]) {
+    assert.equal(getWeeklyReportModel(key).key, 'deepseek-v4.1-flash-1214');
+    assert.equal(getWeeklyReportModel(key).model, 'deepseek-v4.1-flash-1214');
     assert.equal(getWeeklyReportModel(key).endpoint, 'http://api.agent-router.cn/v1/chat/completions');
   }
   assert.throws(() => getWeeklyReportModel('unknown-model'), /Unknown weekly report model/);
@@ -44,7 +45,7 @@ test('JSON requests disable reasoning, reserve output budget, and cannot overrid
   const payload = buildDeepSeekChatPayload(getWeeklyReportModel(), [{ role: 'user', content: 'extract json' }], false, {
     response_format: { type: 'json_object' }, model: 'unexpected-model',
   });
-  assert.equal(payload.model, 'DeepSeek-V4.1-Flash');
+  assert.equal(payload.model, 'deepseek-v4.1-flash-1214');
   assert.equal(payload.thinking.type, 'disabled');
   assert.equal(payload.max_tokens, 32768);
   assert.equal(payload.reasoning_effort, undefined);
@@ -55,7 +56,7 @@ test('legacy LLM management service loads under CommonJS and exposes only the un
   const LLMService = require('../services/llmService.cjs');
   const service = new LLMService();
   assert.equal(service.getAvailableModels().filter(model => model.isActive).length, 1);
-  assert.equal(service.getActiveModelConfig().model, 'DeepSeek-V4.1-Flash');
+  assert.equal(service.getActiveModelConfig().model, 'deepseek-v4.1-flash-1214');
   assert.throws(() => service.switchModel('kimi-k2'), /不支持用户切换模型/);
-  assert.equal(service.reloadConfig().activeModel, 'deepseek-v4.1-flash');
+  assert.equal(service.reloadConfig().activeModel, 'deepseek-v4.1-flash-1214');
 });

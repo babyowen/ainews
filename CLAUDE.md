@@ -57,7 +57,7 @@ node --test test/auto-report-service.test.cjs
 
 - **Frontend**: React 19, React Router DOM 7, ECharts, html2canvas, html2pdf.js, docx, dayjs, react-markdown, TanStack Query.
 - **Backend**: Express 4, mysql2 (Promise-based pool), CORS.
-- **AI/LLM**: Agent Router; manual reports and other analysis default to DeepSeek V4.1 Flash, automatic weekly reports use DeepSeek V4 Pro with thinking enabled. No provider fallback. Google Custom Search is separate.
+- **AI/LLM**: Agent Router; manual reports and other analysis default to DeepSeek V4.1 Flash 1214, automatic weekly reports use DeepSeek V4 Pro with thinking enabled. No provider fallback. Google Custom Search is separate.
 - **PDF Rendering**: Playwright (server-side) for report and policy comparison PDFs.
 
 ### High-Level Structure

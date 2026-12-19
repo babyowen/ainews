@@ -56,7 +56,7 @@ const payload = {
     const header = await browser.newPage({ viewport: { width: 688, height: 1000 } });
     for (const includeContact of [false, true]) {
       for (const [newsCount, totalNewsCount] of [[0, 0], [21, 123], [241, 931], [99999, 999999]]) {
-        for (const modelName of ['DeepSeek V4 Pro', 'DeepSeek V4.1 Flash']) {
+        for (const modelName of ['DeepSeek V4 Pro', 'DeepSeek V4.1 Flash 1214']) {
           await header.setContent(buildReportPdfHtml({ ...payload, keyword: '烟草服务银行', newsCount, totalNewsCount, modelName, includeContact, reportContentHtml: '<p>测试正文</p>' }));
           await header.emulateMedia({ media: 'print' });
           await header.evaluate(() => document.fonts.ready);

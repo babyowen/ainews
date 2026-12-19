@@ -16,8 +16,9 @@ class LLMService {
     return listWeeklyReportModels().map(model => ({ ...model, isActive: model.isDefault }));
   }
   switchModel(modelKey) {
-    if (modelKey !== getWeeklyReportModel().key) throw new Error('全站已统一使用 DeepSeek V4.1 Flash，不支持用户切换模型');
-    return this.getActiveModelConfig();
+    const active = this.getActiveModelConfig();
+    if (modelKey !== active.key) throw new Error(`当前使用 ${active.label}，不支持用户切换模型`);
+    return active;
   }
   getCustomPrompts() { return this.config.customPrompts || []; }
   async generateReport(keyword, startDate, endDate, selectedNews, userPrompt = '') {

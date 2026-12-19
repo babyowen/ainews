@@ -18,7 +18,7 @@ const LEGACY_MODEL_HASHES = {
     'c0a1cba8706ca328ef7526926f42bd545c6ce11f7a4e26709136359cef7d1c50',
   ]),
 };
-const LEGACY_KEYS = new Set(['', 'deepseek-v4-flash', 'deepseek-v4-pro', 'deepseek-reasoner', 'deepseek-r1', 'kimi-k2', 'openai-gpt4', 'claude-3-opus']);
+const LEGACY_KEYS = new Set(['', 'deepseek-v4-flash', 'deepseek-v4.1-flash', 'DeepSeek-V4.1-Flash', 'deepseek-v4-pro', 'deepseek-reasoner', 'deepseek-r1', 'kimi-k2', 'openai-gpt4', 'claude-3-opus']);
 
 function stable(value) {
   if (Array.isArray(value)) return value.map(stable);

@@ -1,11 +1,11 @@
 {
-  "defaultModelKey": "deepseek-v4.1-flash",
+  "defaultModelKey": "deepseek-v4.1-flash-1214",
   "autoReportModelKey": "deepseek-v4-pro-0813",
   "models": {
-    "deepseek-v4.1-flash": {
-      "label": "DeepSeek V4.1 Flash",
+    "deepseek-v4.1-flash-1214": {
+      "label": "DeepSeek V4.1 Flash 1214",
       "provider": "agent-router",
-      "model": "DeepSeek-V4.1-Flash",
+      "model": "deepseek-v4.1-flash-1214",
       "apiKey": "AGENT_ROUTER_API_KEY",
       "endpoint": "http://api.agent-router.cn/v1/chat/completions",
       "contextWindow": 1000000,
