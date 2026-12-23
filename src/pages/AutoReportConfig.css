@@ -361,7 +361,82 @@
   color: #9b2c2c;
 }
 
+.auto-report-config .arc-editions-section {
+  margin: 18px 18px 0;
+  padding-top: 16px;
+  border-top: 1px solid #edf0f4;
+}
+
+.auto-report-config .arc-editions-header h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  color: #203547;
+}
+
+.auto-report-config .arc-editions-header p {
+  margin: 0 0 12px;
+  color: #637083;
+  font-size: 12.5px;
+}
+
+.auto-report-config .arc-editions-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin-bottom: 12px;
+}
+
+.auto-report-config .arc-editions-table {
+  min-width: 640px;
+}
+
+.auto-report-config .arc-edition-add-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(140px, 1fr) minmax(150px, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.auto-report-config .arc-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  border: 1px solid #f0c9c9;
+  border-radius: 6px;
+  background: #fff5f5;
+  color: #9b2c2c;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auto-report-config .arc-history-keyword {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.auto-report-config .arc-edition-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e6f4f1;
+  border: 1px solid #b3ddd4;
+  color: #1f6b62;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
 @media (max-width: 900px) {
+  .auto-report-config .arc-edition-add-row {
+    grid-template-columns: 1fr;
+  }
+
   .auto-report-config .kd-page-header,
   .arc-history-header {
     flex-direction: column;

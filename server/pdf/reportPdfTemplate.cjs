@@ -38,7 +38,33 @@ function formatGeneratedAt(date = new Date()) {
   });
 }
 
-function buildReportPdfHtml({ keyword, startDate, endDate, newsCount, totalNewsCount, modelName, reportContentHtml, includeContact = false }) {
+// 大字版式：所有文字在标准版基础上 +2pt（正文 12→14pt，小四→四号），放在标准样式之后覆盖。
+const LARGE_LAYOUT_CSS = `
+      body.layout-large { font-size: 14pt; }
+      body.layout-large .report-brand { font-size: 10pt; }
+      body.layout-large .report-title { font-size: 33.5pt; }
+      body.layout-large .report-subtitle { font-size: 11pt; }
+      body.layout-large .report-meta-label { font-size: 9.5pt; }
+      body.layout-large .report-meta-value { font-size: 12.5pt; }
+      body.layout-large .report-news-count { font-size: 14pt; }
+      body.layout-large .report-news-total { font-size: 11pt; }
+      body.layout-large .report-model-value.is-long { font-size: 11.5pt; }
+      body.layout-large .report-body h1 { font-size: 26pt; }
+      body.layout-large .report-body h2 { font-size: 20pt; }
+      body.layout-large .report-body h3 { font-size: 16pt; }
+      body.layout-large .report-body h4 { font-size: 14pt; }
+      body.layout-large .report-body pre { font-size: 11.5pt; }
+      body.layout-large .report-body code { font-size: 11.4pt; }
+`;
+
+function isLargeLayout(layout) {
+  return layout === 'large-no-contact';
+}
+
+function buildReportPdfHtml({ keyword, startDate, endDate, newsCount, totalNewsCount, modelName, reportContentHtml, includeContact = false, layout = 'standard' }) {
+  const largeLayout = isLargeLayout(layout);
+  // 大字专属版一律不展示联系人。
+  const showContact = includeContact && !largeLayout;
   const reportTitle = keyword === '江苏省国资委' ? '省属国企新闻周报' : `${keyword}新闻周报`;
   const dateRange = formatDateRange(startDate, endDate);
   const modelLabel = String(modelName || 'DeepSeek R1');
@@ -405,9 +431,9 @@ function buildReportPdfHtml({ keyword, startDate, endDate, newsCount, totalNewsC
         page-break-inside: avoid;
         break-inside: avoid;
       }
-    </style>
+${largeLayout ? LARGE_LAYOUT_CSS : ''}    </style>
   </head>
-  <body>
+  <body${largeLayout ? ' class="layout-large"' : ''}>
     <main class="report-document">
       <section class="report-cover">
         <div class="report-cover-inner">
@@ -428,7 +454,7 @@ function buildReportPdfHtml({ keyword, startDate, endDate, newsCount, totalNewsC
               <strong class="report-meta-value report-model-value${modelLabel.length > 28 ? ' is-long' : ''}">${escapeHtml(modelLabel)}</strong>
             </div>
           </div>
-          ${includeContact ? '<div class="report-contact">定制关键词联系人：顾芷西-13305150560</div>' : ''}
+          ${showContact ? '<div class="report-contact">定制关键词联系人：顾芷西-13305150560</div>' : ''}
         </div>
       </section>
 
@@ -440,11 +466,13 @@ function buildReportPdfHtml({ keyword, startDate, endDate, newsCount, totalNewsC
 </html>`;
 }
 
-function buildFooterTemplate(generatedAtText) {
+function buildFooterTemplate(generatedAtText, { layout = 'standard' } = {}) {
+  // 页脚字号：标准 9px；大字版 +2pt（约 +3px）。
+  const footerFontSize = isLargeLayout(layout) ? '12px' : '9px';
   return `
     <div style="
       width: 100%;
-      font-size: 9px;
+      font-size: ${footerFontSize};
       color: #6c8098;
       padding: 0 10mm;
       box-sizing: border-box;

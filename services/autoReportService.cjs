@@ -16,7 +16,46 @@ const DEFAULT_AUTO_REPORT_CONFIG = {
     summaryVersion: 'short',
   },
   keywords: {},
+  editions: [],
 };
+
+// 用户专属版式：同一份周报正文，按用户另渲染一份 PDF（issue #40）。
+const EDITION_LAYOUTS = {
+  'large-no-contact': { label: '大字无联系人', includeContact: false },
+};
+const DEFAULT_EDITION_LAYOUT = 'large-no-contact';
+const EDITION_USERNAME_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
+
+function normalizeEditions(input) {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set();
+  const editions = [];
+  for (const raw of input) {
+    const item = raw && typeof raw === 'object' ? raw : {};
+    const username = String(item.username || '').trim();
+    const keyword = String(item.keyword || '').trim();
+    if (!EDITION_USERNAME_PATTERN.test(username) || !keyword || username === 'admin') continue;
+    const id = `${username}:${keyword}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    editions.push({
+      id,
+      username,
+      keyword,
+      layout: Object.hasOwn(EDITION_LAYOUTS, item.layout) ? item.layout : DEFAULT_EDITION_LAYOUT,
+      enabled: Boolean(item.enabled),
+    });
+  }
+  return editions;
+}
+
+// 返回该用户“已启用专属版”的关键词：这些关键词的标准版对他隐藏，只显示专属版。
+function getUserEditionKeywords(config, username) {
+  const editions = normalizeEditions(config?.editions);
+  return editions
+    .filter(edition => edition.enabled && edition.username === username)
+    .map(edition => edition.keyword);
+}
 
 function toFiniteScore(value, fallback) {
   const parsed = Number(value);
@@ -48,6 +87,7 @@ function normalizeAutoReportConfig(input) {
         }];
       })
     ),
+    editions: normalizeEditions(raw.editions),
   };
 }
 
@@ -61,6 +101,9 @@ function buildAutoReportConfig(input) {
       promptId: cfg.promptId || config.defaults.promptId,
       minScore: cfg.minScore === '' ? config.defaults.minScore : cfg.minScore,
       summaryVersion: cfg.summaryVersion || config.defaults.summaryVersion,
+      editions: config.editions
+        .filter(edition => edition.enabled && edition.keyword === keyword)
+        .map(({ username, layout }) => ({ username, layout })),
     }));
 
   return { ...config, enabledKeywords };
@@ -212,19 +255,29 @@ function getSourceWordCount(newsList, summaryVersion) {
   }, 0);
 }
 
-function defaultBuildPdfFilename({ keyword, modelName, includeContact = true, date = new Date() }) {
+function defaultBuildPdfFilename({ keyword, modelName, includeContact = true, edition = false, date = new Date() }) {
   const safe = value => String(value || '')
     .replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_')
     .replace(/\s+/g, ' ')
     .trim();
   const contactSuffix = includeContact ? '_带联系方式' : '';
-  return `AI新闻周报_${safe(keyword || '未命名')}_${safe(modelName || 'DeepSeek R1')}${contactSuffix}_${date.toISOString().slice(0, 10)}.pdf`;
+  const editionSuffix = edition ? '_专属版' : '';
+  return `AI新闻周报_${safe(keyword || '未命名')}_${safe(modelName || 'DeepSeek R1')}${contactSuffix}${editionSuffix}_${date.toISOString().slice(0, 10)}.pdf`;
 }
 
-function canUserAccessAutoReport(user, record) {
+// 专属版落盘文件名附带用户名，避免多个用户同关键词同日互相覆盖；下载时仍用不含用户名的展示文件名。
+function buildEditionStorageFilename(displayFilename, username) {
+  const safeUser = String(username || '').replace(/[^A-Za-z0-9_.-]/g, '_');
+  return displayFilename.replace(/\.pdf$/i, `_${safeUser}.pdf`);
+}
+
+// editionKeywords：该用户已启用专属版的关键词（见 getUserEditionKeywords）。
+function canUserAccessAutoReport(user, record, editionKeywords = []) {
   if (!user || !record) return false;
   if (user.role === 'admin' || user.username === 'admin') return true;
-  return Array.isArray(user.keywords) && user.keywords.includes(record.keyword);
+  if (!Array.isArray(user.keywords) || !user.keywords.includes(record.keyword)) return false;
+  if (record.edition_username) return record.edition_username === user.username;
+  return !editionKeywords.includes(record.keyword);
 }
 
 function sanitizeAutoReportRecord(record) {
@@ -315,6 +368,8 @@ function createAutoReportService(options) {
         summary_version VARCHAR(20),
         source_word_count INT DEFAULT 0,
         prompt_char_count INT DEFAULT 0,
+        edition_username VARCHAR(64) NULL,
+        edition_layout VARCHAR(40) NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_run_at (run_at),
         INDEX idx_keyword_status (keyword, status)
@@ -335,6 +390,8 @@ function createAutoReportService(options) {
       ['source_word_count', 'INT DEFAULT 0'],
       ['prompt_char_count', 'INT DEFAULT 0'],
       ['total_news_count', 'INT NULL'],
+      ['edition_username', 'VARCHAR(64) NULL'],
+      ['edition_layout', 'VARCHAR(40) NULL'],
     ];
     for (const [column, definition] of additions) {
       if (!existing.has(column)) {
@@ -347,8 +404,9 @@ function createAutoReportService(options) {
     const [result] = await pool.query(
       `INSERT INTO auto_report_log
        (run_at, trigger_type, week_start, week_end, keyword, status, report_id, news_count, model_used, error_message, duration_ms, pdf_status, pdf_path, pdf_filename, pdf_error_message,
-        model_key, prompt_id, prompt_name, min_score, summary_version, source_word_count, prompt_char_count, total_news_count)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        model_key, prompt_id, prompt_name, min_score, summary_version, source_word_count, prompt_char_count, total_news_count,
+        edition_username, edition_layout)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         entry.runAt || now(),
         entry.triggerType || 'cron',
@@ -373,9 +431,62 @@ function createAutoReportService(options) {
         entry.sourceWordCount || 0,
         entry.promptCharCount || 0,
         entry.totalNewsCount ?? null,
+        entry.editionUsername || null,
+        entry.editionLayout || null,
       ]
     );
     return result.insertId;
+  }
+
+  // 专属版日志与标准版状态保持一致（跳过/失败同样写一条），只替换 PDF 相关字段。
+  async function writeEditionLogs(baseEntry, editions, pdfResults = []) {
+    const editionResults = [];
+    for (const [index, edition] of editions.entries()) {
+      const pdf = pdfResults[index] || {};
+      const entry = {
+        ...baseEntry,
+        editionUsername: edition.username,
+        editionLayout: edition.layout,
+        pdfStatus: pdf.pdfStatus ?? baseEntry.pdfStatus,
+        pdfPath: pdf.pdfPath ?? null,
+        pdfFilename: pdf.pdfFilename ?? null,
+        pdfErrorMessage: pdf.pdfErrorMessage ?? null,
+      };
+      const logId = await tryWriteLog(entry);
+      editionResults.push({
+        username: edition.username,
+        layout: edition.layout,
+        status: baseEntry.status,
+        pdfStatus: entry.pdfStatus,
+        pdfPath: entry.pdfPath,
+        pdfFilename: entry.pdfFilename,
+        pdfErrorMessage: entry.pdfErrorMessage,
+        logId,
+        logErrorMessage: entry.logErrorMessage,
+      });
+    }
+    return editionResults;
+  }
+
+  async function renderEditionPdf({ edition, reportPayload, modelName, date }) {
+    const layout = Object.hasOwn(EDITION_LAYOUTS, edition.layout) ? edition.layout : DEFAULT_EDITION_LAYOUT;
+    const includeContact = EDITION_LAYOUTS[layout].includeContact;
+    try {
+      if (!renderPdf) throw new Error('PDF renderer is not configured');
+      fs.mkdirSync(outputDir, { recursive: true });
+      const displayFilename = buildPdfFilename({ keyword: reportPayload.keyword, modelName, includeContact, edition: true, date });
+      const storageFilename = buildEditionStorageFilename(displayFilename, edition.username);
+      const pdfBuffer = await renderPdf({ ...reportPayload, modelName, includeContact, layout });
+      fs.writeFileSync(path.join(outputDir, storageFilename), pdfBuffer);
+      return {
+        pdfStatus: 'success',
+        pdfPath: path.join('data', 'auto-report-pdfs', storageFilename),
+        pdfFilename: displayFilename,
+        pdfErrorMessage: null,
+      };
+    } catch (error) {
+      return { pdfStatus: 'error', pdfPath: null, pdfFilename: null, pdfErrorMessage: error.message };
+    }
   }
 
   async function tryWriteLog(entry) {
@@ -420,6 +531,7 @@ function createAutoReportService(options) {
       minScore,
       summaryVersion = 'short',
       triggerType = 'manual',
+      editions = [],
     } = params;
 
     // 先解析模型和 Prompt；即使本周期没有新闻，也不能把损坏的显式引用静默记为 skipped。
@@ -453,6 +565,7 @@ function createAutoReportService(options) {
       const skippedLogEntry = { ...skipped, triggerType };
       skipped.logId = await tryWriteLog(skippedLogEntry);
       skipped.logErrorMessage = skippedLogEntry.logErrorMessage;
+      skipped.editions = await writeEditionLogs({ ...skipped, triggerType }, editions);
       return skipped;
     }
 
@@ -547,6 +660,14 @@ function createAutoReportService(options) {
     const resultLogEntry = { ...result, triggerType };
     result.logId = await tryWriteLog(resultLogEntry);
     result.logErrorMessage = resultLogEntry.logErrorMessage;
+
+    // 专属版复用同一份正文，不再调用模型。
+    const reportPayload = { keyword, startDate, endDate, newsCount: newsRows.length, totalNewsCount, reportContent };
+    const editionPdfs = [];
+    for (const edition of editions) {
+      editionPdfs.push(await renderEditionPdf({ edition, reportPayload, modelName, date: now() }));
+    }
+    result.editions = await writeEditionLogs({ ...result, triggerType }, editions, editionPdfs);
     return result;
   }
 
@@ -590,6 +711,7 @@ function createAutoReportService(options) {
         const failedLogEntry = { ...failed, triggerType };
         failed.logId = await tryWriteLog(failedLogEntry);
         failed.logErrorMessage = failedLogEntry.logErrorMessage;
+        failed.editions = await writeEditionLogs({ ...failed, triggerType }, keywordConfig.editions || []);
         results.push(failed);
       }
     }
@@ -602,6 +724,7 @@ function createAutoReportService(options) {
     generateReportForKeyword,
     queryNews,
     readConfig,
+    renderEditionPdf,
     runAutoReportCycle,
     writeLog,
   };
@@ -629,8 +752,12 @@ async function defaultCallLlm({ modelConfig, systemPrompt, userPrompt, timeoutMs
 
 module.exports = {
   DEFAULT_AUTO_REPORT_CONFIG,
+  EDITION_LAYOUTS,
   buildAutoReportConfig,
+  buildEditionStorageFilename,
   canUserAccessAutoReport,
+  getUserEditionKeywords,
+  normalizeEditions,
   createAutoReportService,
   defaultCallLlm,
   getAutoReportWeekRange,

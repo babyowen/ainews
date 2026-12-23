@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, Save, RefreshCw, Clock3 } from 'lucide-react';
+import { Download, Save, RefreshCw, Clock3, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import {
   buildAutoReportDownloadUrl,
@@ -8,6 +8,10 @@ import {
   saveAutoReportConfig,
 } from '../api/autoReport';
 import './AutoReportConfig.css';
+
+const EDITION_LAYOUT_OPTIONS = [
+  { value: 'large-no-contact', label: '大字无联系人' },
+];
 
 const EMPTY_CONFIG = {
   enabled: false,
@@ -18,7 +22,12 @@ const EMPTY_CONFIG = {
     summaryVersion: 'short',
   },
   keywords: {},
+  editions: [],
 };
+
+function editionLayoutText(layout) {
+  return EDITION_LAYOUT_OPTIONS.find(item => item.value === layout)?.label || layout || '标准版';
+}
 
 function formatDate(value) {
   if (!value) return '-';
@@ -63,6 +72,8 @@ export default function AutoReportConfigPage() {
   const [messageType, setMessageType] = useState('info');
   const [keywordFilter, setKeywordFilter] = useState('');
   const [expandedLogId, setExpandedLogId] = useState(null);
+  const [availableUsers, setAvailableUsers] = useState([]);
+  const [newEdition, setNewEdition] = useState({ username: '', keyword: '', layout: 'large-no-contact' });
 
   const headers = useMemo(() => authHeaders(), [authHeaders]);
   const visibleKeywords = useMemo(() => (
@@ -122,9 +133,14 @@ export default function AutoReportConfigPage() {
         setPromptConfig(promptRes?.keywords || {});
 
         if (isAdmin) {
-          const configRes = await fetchAutoReportConfig(headers);
+          const [configRes, usersRes] = await Promise.all([
+            fetchAutoReportConfig(headers),
+            fetch('/api/admin/users', { headers }).then(res => (res.ok ? res.json() : null)).catch(() => null),
+          ]);
           if (!active) return;
-          setConfig(configRes || EMPTY_CONFIG);
+          setConfig(configRes ? { ...EMPTY_CONFIG, ...configRes, editions: configRes.editions || [] } : EMPTY_CONFIG);
+          const nonAdminUsers = (usersRes?.users || []).filter(u => u.role !== 'admin' && u.username !== 'admin');
+          setAvailableUsers(nonAdminUsers);
         }
       } catch (error) {
         if (active) {
@@ -179,6 +195,59 @@ export default function AutoReportConfigPage() {
     });
   };
 
+  const toggleEditionEnabled = (id) => {
+    setConfig(current => ({
+      ...current,
+      editions: (current.editions || []).map(item => (
+        item.id === id ? { ...item, enabled: !item.enabled } : item
+      )),
+    }));
+  };
+
+  const removeEdition = (id) => {
+    setConfig(current => ({
+      ...current,
+      editions: (current.editions || []).filter(item => item.id !== id),
+    }));
+  };
+
+  const handleAddEdition = () => {
+    const username = newEdition.username.trim();
+    const keyword = newEdition.keyword.trim();
+    if (!username || !keyword) {
+      setMessageType('error');
+      setMessage('请选择用户和关键词后再添加专属版');
+      return;
+    }
+    const id = `${username}:${keyword}`;
+    if ((config.editions || []).some(item => item.id === id)) {
+      setMessageType('error');
+      setMessage(`用户 ${username} 的「${keyword}」专属版已存在`);
+      return;
+    }
+    setMessage('');
+    setConfig(current => ({
+      ...current,
+      editions: [
+        ...(current.editions || []),
+        { id, username, keyword, layout: newEdition.layout || 'large-no-contact', enabled: true },
+      ],
+    }));
+    setNewEdition(current => ({ ...current, username: '', keyword: '' }));
+  };
+
+  const selectedEditionUser = useMemo(
+    () => availableUsers.find(item => item.username === newEdition.username) || null,
+    [availableUsers, newEdition.username]
+  );
+
+  const editionKeywordOptions = useMemo(() => {
+    if (selectedEditionUser?.keywords?.length) {
+      return selectedEditionUser.keywords.filter(kw => configurableKeywords.includes(kw));
+    }
+    return configurableKeywords;
+  }, [configurableKeywords, selectedEditionUser]);
+
   const handleSave = async () => {
     setSaving(true);
     setMessage('');
@@ -192,8 +261,9 @@ export default function AutoReportConfigPage() {
         ...config,
         enabled: hasEnabledKeyword,
         keywords: prunedKeywords,
+        editions: config.editions || [],
       }, headers);
-      setConfig(result.config);
+      setConfig({ ...EMPTY_CONFIG, ...result.config, editions: result.config?.editions || [] });
       setMessageType('success');
       setMessage('自动周报配置已保存');
     } catch (error) {
@@ -236,7 +306,7 @@ export default function AutoReportConfigPage() {
         <div>
           <h1 className="kd-page-title">自动周报</h1>
           <p className="kd-page-subtitle">
-            每周日上午 5:00 自动生成上周日到本周六的新闻周报，并保存带联系方式 PDF。
+            每周日上午 5:00 自动生成上周日到本周六的新闻周报并保存 PDF。
           </p>
         </div>
         <div className="arc-header-actions">
@@ -320,6 +390,99 @@ export default function AutoReportConfigPage() {
             </table>
           </div>
 
+          <div className="arc-editions-section">
+            <div className="arc-editions-header">
+              <h3>用户专属版式</h3>
+              <p>复用同一份周报正文，为指定用户额外渲染一份专属版式 PDF（不增加模型调用）。该用户只看到自己的专属版，其他用户仍看标准版。</p>
+            </div>
+
+            {(config.editions || []).length > 0 && (
+              <div className="arc-editions-table-wrap">
+                <table className="arc-table arc-editions-table">
+                  <thead>
+                    <tr>
+                      <th>启用</th>
+                      <th>用户</th>
+                      <th>关键词</th>
+                      <th>版式</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(config.editions || []).map(edition => (
+                      <tr key={edition.id} className={edition.enabled ? 'arc-row-enabled' : 'arc-row-disabled'}>
+                        <td>
+                          <label className={`arc-enable-switch ${edition.enabled ? 'enabled' : 'disabled'}`}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(edition.enabled)}
+                              onChange={() => toggleEditionEnabled(edition.id)}
+                              aria-label={`${edition.enabled ? '停用' : '启用'}${edition.username}的${edition.keyword}专属版`}
+                            />
+                            <span aria-hidden="true" />
+                            <em>{edition.enabled ? '已启用' : '未启用'}</em>
+                          </label>
+                        </td>
+                        <td>{edition.username}</td>
+                        <td>{edition.keyword}</td>
+                        <td>{editionLayoutText(edition.layout)}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="arc-delete-btn"
+                            onClick={() => removeEdition(edition.id)}
+                          >
+                            <Trash2 size={14} />
+                            删除
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="arc-edition-add-row">
+              <select
+                aria-label="专属版用户"
+                value={newEdition.username}
+                onChange={event => {
+                  const nextUser = event.target.value;
+                  const matched = availableUsers.find(u => u.username === nextUser);
+                  const autoKeyword = matched?.keywords?.length === 1 ? matched.keywords[0] : '';
+                  setNewEdition(current => ({ ...current, username: nextUser, keyword: autoKeyword }));
+                }}
+              >
+                <option value="">选择用户</option>
+                {availableUsers.map(u => (
+                  <option key={u.username} value={u.username}>
+                    {u.displayName && u.displayName !== u.username ? `${u.username} (${u.displayName})` : u.username}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="专属版关键词"
+                value={newEdition.keyword}
+                onChange={event => setNewEdition(current => ({ ...current, keyword: event.target.value }))}
+              >
+                <option value="">选择关键词</option>
+                {editionKeywordOptions.map(kw => <option key={kw} value={kw}>{kw}</option>)}
+              </select>
+              <select
+                aria-label="专属版版式"
+                value={newEdition.layout}
+                onChange={event => setNewEdition(current => ({ ...current, layout: event.target.value }))}
+              >
+                {EDITION_LAYOUT_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </select>
+              <button type="button" className="arc-icon-btn" onClick={handleAddEdition}>
+                <Plus size={15} />
+                添加专属版
+              </button>
+            </div>
+          </div>
+
           <div className="arc-actions">
             <button type="button" className="arc-primary-btn" onClick={handleSave} disabled={saving || loading}>
               <Save size={16} />
@@ -373,7 +536,16 @@ export default function AutoReportConfigPage() {
               {sortedHistory.map(record => (
                 <React.Fragment key={record.id}>
                   <tr>
-                    <td>{record.keyword}</td>
+                    <td>
+                      <span className="arc-history-keyword">
+                        {record.keyword}
+                        {record.edition_username && (
+                          <span className="arc-edition-badge">
+                            {isAdmin ? `${record.edition_username} 专属版` : '专属版'}
+                          </span>
+                        )}
+                      </span>
+                    </td>
                     <td>{formatDate(record.week_start)} - {formatDate(record.week_end)}</td>
                     <td>{statusText(record.status)}</td>
                     <td>
@@ -417,6 +589,12 @@ export default function AutoReportConfigPage() {
                           <span><strong>Prompt字符</strong>{formatNumber(record.prompt_char_count)}</span>
                           <span><strong>耗时</strong>{formatNumber(record.duration_ms)} ms</span>
                           <span><strong>PDF文件</strong>{record.pdf_filename || '-'}</span>
+                          {record.edition_username && (
+                            <>
+                              <span><strong>专属用户</strong>{record.edition_username}</span>
+                              <span><strong>版式</strong>{editionLayoutText(record.edition_layout)}</span>
+                            </>
+                          )}
                           {(record.error_message || record.pdf_error_message) && (
                             <span className="arc-log-error"><strong>{record.status === 'skipped' ? '说明' : '错误'}</strong>{record.error_message || record.pdf_error_message}</span>
                           )}

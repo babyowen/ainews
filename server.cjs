@@ -32,6 +32,7 @@ const {
   buildAutoReportConfig,
   canUserAccessAutoReport,
   createAutoReportService,
+  getUserEditionKeywords,
   normalizeAutoReportConfig,
   sanitizeAutoReportRecord,
   validateAutoReportConfigReferences,
@@ -1455,6 +1456,17 @@ app.get('/api/auto-report/history', async (req, res) => {
       }
       conditions.push(`keyword IN (${allowedKeywords.map(() => '?').join(',')})`);
       params.push(...allowedKeywords);
+
+      const editionKeywords = getUserEditionKeywords(readAutoReportConfig(), user.username);
+      if (editionKeywords.length > 0) {
+        conditions.push(
+          `(edition_username = ? OR (edition_username IS NULL AND keyword NOT IN (${editionKeywords.map(() => '?').join(',')})))`
+        );
+        params.push(user.username, ...editionKeywords);
+      } else {
+        conditions.push('(edition_username IS NULL OR edition_username = ?)');
+        params.push(user.username);
+      }
     }
 
     const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -1462,10 +1474,10 @@ app.get('/api/auto-report/history', async (req, res) => {
     const total = countRows[0]?.total || 0;
     const offset = (pageNum - 1) * limitNum;
     const [rows] = await pool.query(
-      `SELECT id, run_at, trigger_type, week_start, week_end, keyword, status, report_id, news_count, model_used,
+      `SELECT id, run_at, trigger_type, week_start, week_end, keyword, status, report_id, news_count, total_news_count, model_used,
               error_message, duration_ms, pdf_status, pdf_path, pdf_filename, pdf_error_message,
               model_key, prompt_id, prompt_name, min_score, summary_version, source_word_count, prompt_char_count,
-              created_at
+              edition_username, edition_layout, created_at
        FROM auto_report_log
        ${whereClause}
        ORDER BY run_at DESC, id DESC
@@ -1494,14 +1506,15 @@ app.get('/api/auto-report/download/:logId', async (req, res) => {
 
   try {
     const [rows] = await pool.query(
-      `SELECT id, keyword, pdf_status, pdf_path, pdf_filename
+      `SELECT id, keyword, pdf_status, pdf_path, pdf_filename, edition_username, edition_layout
        FROM auto_report_log
        WHERE id = ?`,
       [req.params.logId]
     );
     const record = rows[0];
     if (!record) return res.status(404).json({ error: '自动周报记录不存在' });
-    if (!canUserAccessAutoReport(user, record)) {
+    const editionKeywords = getUserEditionKeywords(readAutoReportConfig(), user.username);
+    if (!canUserAccessAutoReport(user, record, editionKeywords)) {
       return res.status(403).json({ error: '无权下载该关键词自动周报' });
     }
     const resolvedPdfPath = resolveAutoReportPdfPath(record.pdf_path);
