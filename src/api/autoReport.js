@@ -1,7 +1,8 @@
 async function parseJsonResponse(response) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || data.details || `HTTP ${response.status}`);
+    const message = response.status === 400 && data.details ? data.details : data.error;
+    throw Object.assign(new Error(message || `HTTP ${response.status}`), { status: response.status });
   }
   return data;
 }

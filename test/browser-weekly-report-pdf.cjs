@@ -39,6 +39,49 @@ const payload = {
   newsCount: 1, totalNewsCount: 123, modelName: '固定正文，无模型调用', reportContent: lines.join('\n'), includeContact: false,
 };
 
+function extractText(pdf, mode = '-layout') {
+  return execFileSync(process.env.PDFTOTEXT_BIN || 'pdftotext', [mode, pdf, '-'], { encoding: 'utf8' });
+}
+
+async function checkEditions(page) {
+  const link = 'https://example.org/' + 'x'.repeat(155) + 'ENDURL';
+  const cell = 'Y'.repeat(100) + 'ENDCELL';
+  const reportContent = [
+    ...Array.from({ length: 6 }, (_, i) => '#'.repeat(i + 1) + ' 标题' + (i + 1)),
+    '正文与 `INLINE`', '~~~\nCODEBLOCK\n~~~', link, '| 项目 | 数据 |\n|---|---|\n| 1 | ' + cell + ' |',
+  ].join('\n\n');
+  const selectors = [
+    '.report-brand', '.report-title', '.report-subtitle', '.report-meta-label', '.report-meta-value',
+    '.report-news-count', '.report-news-total', '.report-model-value', '.report-body p', 'td',
+    'pre', 'pre code', 'p code', ...[1, 2, 3, 4, 5, 6].map(i => '.report-body h' + i),
+  ];
+  let standard;
+  for (const layout of ['standard', 'large-no-contact']) {
+    const data = {
+      ...payload, layout, includeContact: true, reportContent, keyword: '公积金',
+      newsCount: 12345678, totalNewsCount: 98765432, modelName: 'M'.repeat(28),
+    };
+    await page.setContent(buildReportPdfHtml({ ...data, reportContentHtml: renderWeeklyReportMarkdown(reportContent) }));
+    await page.evaluate(() => document.fonts.ready);
+    const metrics = await page.evaluate(selectors => ({
+      sizes: selectors.map(selector => parseFloat(getComputedStyle(document.querySelector(selector)).fontSize) * 0.75),
+      fits: [...document.querySelectorAll('.report-meta-value')].every(el => el.scrollWidth <= el.clientWidth + 1),
+    }), selectors);
+    assert.ok(metrics.fits, layout + ': print overflow can scale the entire PDF');
+    if (layout === 'standard') standard = metrics.sizes;
+    else selectors.forEach((name, i) => assert.ok(Math.abs(metrics.sizes[i] - standard[i] - 2) < 0.01, name + ' must grow by 2pt'));
+
+    const pdf = path.join(output, layout + '-wide.pdf');
+    fs.writeFileSync(pdf, await renderReportPdf(data));
+    // Content stream order keeps wrapped counts together across adjacent cards.
+    const text = extractText(pdf, '-raw').replace(/\s/g, '');
+    assert.equal(text.includes('定制关键词联系人'), layout === 'standard');
+    for (const value of [link, cell, data.modelName, '12345678/98765432', 'CODEBLOCK']) {
+      assert.ok(text.includes(value), layout + ' clipped ' + value.slice(-12));
+    }
+  }
+}
+
 (async () => {
   const browser = await getPdfBrowser();
   try {
@@ -73,23 +116,40 @@ const payload = {
         }
       }
     }
+    for (const modelName of ['DeepSeek V4 Pro', 'International-Model-20261220', 'M'.repeat(100)]) {
+      await header.setContent(buildReportPdfHtml({
+        ...payload, modelName, newsCount: 12345678, totalNewsCount: 12345678,
+        layout: 'large-no-contact', includeContact: true, reportContentHtml: '<p>专属正文</p>',
+      }));
+      await header.evaluate(() => document.fonts.ready);
+      assert.equal(await header.locator('.report-contact').count(), 0);
+      assert.ok(await header.locator('.report-meta-value').evaluateAll(nodes =>
+        nodes.every(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1)));
+      assert.ok(await header.locator('.report-body p').evaluate(el =>
+        Math.abs(parseFloat(getComputedStyle(el).fontSize) * 0.75 - 14) < 0.01));
+    }
+    fs.mkdirSync(output, { recursive: true });
+    await checkEditions(header);
     await header.close();
 
-    fs.mkdirSync(output, { recursive: true });
-    const pdf = path.join(output, 'pagination-edge-cases.pdf');
-    fs.writeFileSync(pdf, await renderReportPdf(payload));
-    const text = execFileSync(process.env.PDFTOTEXT_BIN || 'pdftotext', ['-layout', pdf, '-'], { encoding: 'utf8' });
-    assert.match(text, /1\s*\/\s*123/);
-    for (const value of markers) {
-      assert.equal(text.split(value).length - 1, 1, `${value} must appear exactly once, including oversized rows/items`);
+    for (const layout of ['standard', 'large-no-contact']) {
+      const pdf = path.join(output, layout + '-pagination-edge-cases.pdf');
+      fs.writeFileSync(pdf, await renderReportPdf({ ...payload, layout }));
+      const text = extractText(pdf);
+      assert.match(text, /1\s*\/\s*123/);
+      for (const value of markers) {
+        assert.equal(text.split(value).length - 1, 1, `${value} must appear exactly once, including oversized rows/items`);
+      }
+      assert.ok(text.split('TABLE_HEADER').length - 1 >= 2, 'A split table must repeat its header');
+      const pages = text.split('\f').filter(p => p.trim());
+      assert.ok(pages.length > 3, 'Fixture must exercise pagination');
+      for (const [i, content] of pages.entries()) {
+        assert.ok(content.replace(/\s/g, '').includes(`第${i + 1}/${pages.length}页`));
+        assert.match(content, /\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}/);
+        assert.ok(content.replace(/第\s*\d+\s*\/\s*\d+\s*页/g, '').replace(/\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}/g, '').trim(), `Page ${i + 1} must have body content`);
+      }
+      console.log(JSON.stringify({ status: 'passed', markers: markers.length, pages: pages.length, pdf }));
     }
-    assert.ok(text.split('TABLE_HEADER').length - 1 >= 2, 'A split table must repeat its header');
-    const pages = text.split('\f').filter(p => p.trim());
-    assert.ok(pages.length > 3, 'Fixture must exercise pagination');
-    for (const [i, content] of pages.entries()) {
-      assert.ok(content.replace(/第\s*\d+\s*\/\s*\d+\s*页/g, '').replace(/\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}/g, '').trim(), `Page ${i + 1} must have body content`);
-    }
-    console.log(JSON.stringify({ status: 'passed', markers: markers.length, pages: pages.length, pdf }));
   } finally {
     await browser.close();
   }

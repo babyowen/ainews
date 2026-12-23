@@ -1,3 +1,5 @@
+const { randomUUID } = require('node:crypto');
+const { resolveStoredPdfPath } = require('./appDataPaths.cjs');
 const fs = require('fs');
 const { applyWeeklyNewsRules, buildNewsContent, buildPotentialCustomerNewsContent } = require('./weeklyReportNews.cjs');
 const path = require('path');
@@ -16,7 +18,75 @@ const DEFAULT_AUTO_REPORT_CONFIG = {
     summaryVersion: 'short',
   },
   keywords: {},
+  editions: [],
 };
+
+// 用户专属版式：同一份周报正文，按用户另渲染一份 PDF（issue #40）。
+const EDITION_LAYOUTS = {
+  'large-no-contact': { label: '大字无联系人', includeContact: false },
+};
+const DEFAULT_EDITION_LAYOUT = 'large-no-contact';
+const EDITION_USERNAME_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
+
+function normalizeEditions(input) {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set();
+  const editions = [];
+  for (const raw of input) {
+    const item = raw && typeof raw === 'object' ? raw : {};
+    const username = String(item.username || '').trim();
+    const keyword = String(item.keyword || '').trim();
+    if (!EDITION_USERNAME_PATTERN.test(username) || !keyword || username === 'admin') continue;
+    const id = `${username}:${keyword}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    editions.push({
+      id,
+      username,
+      ...(item.userId ? { userId: item.userId } : {}),
+      keyword,
+      layout: Object.hasOwn(EDITION_LAYOUTS, item.layout) ? item.layout : DEFAULT_EDITION_LAYOUT,
+      enabled: Boolean(item.enabled),
+    });
+  }
+  return editions;
+}
+
+// 返回该用户“已启用专属版”的关键词：这些关键词的标准版对他隐藏，只显示专属版。
+function getUserEditionKeywords(config, username, userId = null) {
+  const editions = normalizeEditions(config?.editions);
+  return editions
+    .filter(edition => edition.enabled && edition.username === username && (edition.userId ?? null) === userId)
+    .map(edition => edition.keyword);
+}
+
+// Existing accounts without IDs retain their legacy records. Newly created accounts
+// always carry an immutable ID, even if a previous username becomes available again.
+function validEditionOwner(user, keyword) {
+  return user && user.role === 'restricted' && user.username !== 'admin'
+    && EDITION_USERNAME_PATTERN.test(user.username)
+    && Array.isArray(user.keywords) && user.keywords.includes(keyword);
+}
+
+function validateEditionBindings(editions, users) {
+  if (!Array.isArray(editions)) throw new Error('专属版配置必须是数组');
+  const seen = new Set();
+  return editions.map(item => {
+    const user = users.find(u => u.username === item?.username);
+    const keyword = item?.keyword;
+    if (typeof keyword !== 'string' || !keyword || keyword !== keyword.trim()
+        || !validEditionOwner(user, keyword) || (item.userId != null && item.userId !== user.userId)) {
+      throw new Error('专属版用户无效、账号已变更或没有该关键词权限，请刷新后重试');
+    }
+    if (typeof item.enabled !== 'boolean' || typeof item.layout !== 'string' || !Object.hasOwn(EDITION_LAYOUTS, item.layout)) {
+      throw new Error('专属版开关或版式无效');
+    }
+    const id = user.username + ':' + keyword;
+    if (seen.has(id)) throw new Error('同一用户和关键词只能配置一个专属版');
+    seen.add(id);
+    return { ...item, userId: user.userId };
+  });
+}
 
 function toFiniteScore(value, fallback) {
   const parsed = Number(value);
@@ -48,6 +118,7 @@ function normalizeAutoReportConfig(input) {
         }];
       })
     ),
+    editions: normalizeEditions(raw.editions),
   };
 }
 
@@ -61,6 +132,9 @@ function buildAutoReportConfig(input) {
       promptId: cfg.promptId || config.defaults.promptId,
       minScore: cfg.minScore === '' ? config.defaults.minScore : cfg.minScore,
       summaryVersion: cfg.summaryVersion || config.defaults.summaryVersion,
+      editions: config.editions
+        .filter(edition => edition.enabled && edition.keyword === keyword)
+        .map(({ username, layout, userId }) => ({ username, layout, ...(userId ? { userId } : {}) })),
     }));
 
   return { ...config, enabledKeywords };
@@ -212,24 +286,68 @@ function getSourceWordCount(newsList, summaryVersion) {
   }, 0);
 }
 
-function defaultBuildPdfFilename({ keyword, modelName, includeContact = true, date = new Date() }) {
+function defaultBuildPdfFilename({ keyword, modelName, includeContact = true, edition = false, date = new Date() }) {
   const safe = value => String(value || '')
     .replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_')
     .replace(/\s+/g, ' ')
     .trim();
-  const contactSuffix = includeContact ? '_带联系方式' : '';
-  return `AI新闻周报_${safe(keyword || '未命名')}_${safe(modelName || 'DeepSeek R1')}${contactSuffix}_${date.toISOString().slice(0, 10)}.pdf`;
+  const contactSuffix = includeContact && !edition ? '_带联系方式' : '';
+  const editionSuffix = edition ? '_专属版' : '';
+  return `AI新闻周报_${safe(keyword || '未命名')}_${safe(modelName || 'DeepSeek R1')}${contactSuffix}${editionSuffix}_${date.toISOString().slice(0, 10)}.pdf`;
 }
 
-function canUserAccessAutoReport(user, record) {
+// Store immutable files under the shared directory. Never derive a storage
+// path from the display name (which can be long or repeat on the same day).
+function publishPdf(dir, reportId, buffer, username) {
+  const suffix = username ? '_专属版_' + username : '';
+  if (username && !EDITION_USERNAME_PATTERN.test(username)) throw new Error('专属版用户名无效');
+  const name = `report-${Number(reportId)}-${randomUUID()}${suffix}.pdf`;
+  fs.mkdirSync(dir, { recursive: true });
+  const temporary = path.join(dir, name + '.tmp');
+  try {
+    fs.writeFileSync(temporary, buffer, { flag: 'wx', mode: 0o600 });
+    fs.linkSync(temporary, path.join(dir, name)); // atomic, never overwrites another file
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+  return path.join('data', 'auto-report-pdfs', name);
+}
+
+// MySQL advisory locks are connection scoped. Both cron and the standalone
+// backfill recheck the same report under this lock before rendering.
+async function withReportLock(pool, reportId, work) {
+  const db = await pool.getConnection();
+  const key = 'keydigest:edition:' + reportId;
+  let locked = false;
+  try {
+    const [[row]] = await db.query('SELECT GET_LOCK(?, 60) AS acquired', [key]);
+    locked = row?.acquired === 1;
+    if (!locked) throw new Error('等待周报专属版写入锁超时');
+    return await work(db);
+  } finally {
+    try {
+      if (locked) await db.query('SELECT RELEASE_LOCK(?)', [key]);
+      db.release();
+    } catch {
+      db.destroy();
+    }
+  }
+}
+
+// editionKeywords：该用户已启用专属版的关键词（见 getUserEditionKeywords）。
+function canUserAccessAutoReport(user, record, editionKeywords = []) {
   if (!user || !record) return false;
-  if (user.role === 'admin' || user.username === 'admin') return true;
-  return Array.isArray(user.keywords) && user.keywords.includes(record.keyword);
+  if (user.role === 'admin') return true;
+  if (!Array.isArray(user.keywords) || !user.keywords.includes(record.keyword)) return false;
+  if (record.edition_username != null || record.edition_user_id != null) {
+    return record.edition_username === user.username && (record.edition_user_id ?? null) === (user.userId ?? null);
+  }
+  return !editionKeywords.includes(record.keyword);
 }
 
 function sanitizeAutoReportRecord(record) {
   if (!record) return record;
-  const { pdf_path, pdfPath, ...rest } = record;
+  const { pdf_path, pdfPath, edition_user_id, ...rest } = record;
   return rest;
 }
 
@@ -315,6 +433,9 @@ function createAutoReportService(options) {
         summary_version VARCHAR(20),
         source_word_count INT DEFAULT 0,
         prompt_char_count INT DEFAULT 0,
+        edition_username VARCHAR(64) NULL,
+        edition_layout VARCHAR(40) NULL,
+        edition_user_id CHAR(36) NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_run_at (run_at),
         INDEX idx_keyword_status (keyword, status)
@@ -335,20 +456,29 @@ function createAutoReportService(options) {
       ['source_word_count', 'INT DEFAULT 0'],
       ['prompt_char_count', 'INT DEFAULT 0'],
       ['total_news_count', 'INT NULL'],
+      ['edition_username', 'VARCHAR(64) NULL'],
+      ['edition_layout', 'VARCHAR(40) NULL'],
+      ['edition_user_id', 'CHAR(36) NULL'],
     ];
     for (const [column, definition] of additions) {
       if (!existing.has(column)) {
-        await pool.query(`ALTER TABLE auto_report_log ADD COLUMN ${column} ${definition}`);
+        try {
+          await pool.query(`ALTER TABLE auto_report_log ADD COLUMN ${column} ${definition}`);
+        } catch (error) {
+          // Another process may have completed this migration after SHOW COLUMNS.
+          if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+        }
       }
     }
   }
 
-  async function writeLog(entry) {
-    const [result] = await pool.query(
+  async function writeLog(entry, db = pool) {
+    const [result] = await db.query(
       `INSERT INTO auto_report_log
        (run_at, trigger_type, week_start, week_end, keyword, status, report_id, news_count, model_used, error_message, duration_ms, pdf_status, pdf_path, pdf_filename, pdf_error_message,
-        model_key, prompt_id, prompt_name, min_score, summary_version, source_word_count, prompt_char_count, total_news_count)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        model_key, prompt_id, prompt_name, min_score, summary_version, source_word_count, prompt_char_count, total_news_count,
+        edition_username, edition_layout, edition_user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         entry.runAt || now(),
         entry.triggerType || 'cron',
@@ -373,9 +503,113 @@ function createAutoReportService(options) {
         entry.sourceWordCount || 0,
         entry.promptCharCount || 0,
         entry.totalNewsCount ?? null,
+        entry.editionUsername || null,
+        entry.editionLayout || null,
+        entry.editionUserId ?? null,
       ]
     );
     return result.insertId;
+  }
+
+  async function findEdition(db, reportId, edition, { hasOwnerId = true } = {}) {
+    // Preview may run before ADD COLUMN. Existing rows will all receive NULL,
+    // which matches a legacy owner but never an account with a new ID.
+    const ownerId = hasOwnerId ? 'edition_user_id' : 'NULL';
+    const [rows] = await db.query(
+      `SELECT id, report_id, pdf_path, pdf_filename FROM auto_report_log
+       WHERE report_id = ? AND HEX(edition_username) = HEX(?) AND HEX(${ownerId}) <=> HEX(?)
+         AND edition_layout = ? AND status = 'success' AND pdf_status = 'success'
+       ORDER BY id DESC LIMIT 1`,
+      [reportId, edition.username, edition.userId ?? null, edition.layout]
+    );
+    const existing = rows[0];
+    if (!existing) return null;
+    const file = resolveStoredPdfPath(outputDir, existing.pdf_path);
+    const stat = file && fs.lstatSync(file, { throwIfNoEntry: false });
+    return { ...existing, usable: Boolean(stat?.isFile() && stat.size) };
+  }
+
+  function editionEntry(base, edition) {
+    return {
+      ...base, editionUsername: edition.username, editionLayout: edition.layout, editionUserId: edition.userId,
+      pdfPath: null, pdfFilename: null, logErrorMessage: undefined,
+    };
+  }
+
+  function removeUnloggedPdf(entry) {
+    if (!entry.pdfPath) return;
+    fs.rmSync(resolveStoredPdfPath(outputDir, entry.pdfPath), { force: true });
+    entry.pdfPath = null;
+  }
+
+  async function saveEdition(base, edition, reportPayload, modelName, date) {
+    return withReportLock(pool, base.reportId, async db => {
+      const existing = await findEdition(db, base.reportId, edition);
+      if (existing?.usable) {
+        return {
+          action: 'skipped_existing', logId: existing.id, pdfPath: existing.pdf_path,
+          pdfFilename: existing.pdf_filename, pdfStatus: 'success',
+        };
+      }
+      const entry = editionEntry(base, edition);
+      const includeContact = EDITION_LAYOUTS[edition.layout].includeContact;
+      const pdfFilename = buildPdfFilename({ keyword: base.keyword, modelName, includeContact, edition: true, date });
+      let logId;
+      try {
+        const buffer = await renderPdf({ ...reportPayload, modelName, includeContact, layout: edition.layout });
+        entry.pdfPath = publishPdf(outputDir, base.reportId, buffer, edition.username);
+        entry.pdfFilename = pdfFilename;
+        entry.pdfStatus = 'success';
+        entry.pdfErrorMessage = null;
+      } catch (error) {
+        if (base.triggerType === 'backfill') throw error;
+        entry.pdfStatus = 'error';
+        entry.pdfErrorMessage = error.message;
+      }
+      try {
+        if (existing && entry.pdfPath) {
+          const [update] = await db.query(
+            'UPDATE auto_report_log SET pdf_path = ?, pdf_filename = ?, pdf_error_message = NULL WHERE id = ?',
+            [entry.pdfPath, entry.pdfFilename, existing.id]
+          );
+          if (update.affectedRows !== 1) throw new Error('修复专属版记录失败');
+          logId = existing.id;
+        } else {
+          logId = await writeLog(entry, db);
+        }
+      } catch (error) {
+        removeUnloggedPdf(entry);
+        throw error;
+      }
+      return {
+        action: existing ? 'repaired' : 'created', logId, pdfPath: entry.pdfPath,
+        pdfFilename: entry.pdfFilename, pdfStatus: entry.pdfStatus, pdfErrorMessage: entry.pdfErrorMessage,
+      };
+    });
+  }
+
+  async function writeEditionLogs(base, editions, reportPayload, modelName, date) {
+    const results = [];
+    for (const edition of editions) {
+      const result = { username: edition.username, layout: edition.layout, status: base.status };
+      if (base.pdfStatus === 'success') {
+        try {
+          Object.assign(result, await saveEdition(base, edition, reportPayload, modelName, date));
+        } catch (error) {
+          Object.assign(result, { logId: null, logErrorMessage: error.message, pdfStatus: 'error' });
+        }
+      } else {
+        // No news, failed generation, or failed standard PDF: mirror the
+        // standard state without rendering another PDF or copying its path.
+        const entry = editionEntry(base, edition);
+        result.logId = await tryWriteLog(entry);
+        result.logErrorMessage = entry.logErrorMessage;
+        result.pdfStatus = entry.pdfStatus;
+        result.pdfErrorMessage = entry.pdfErrorMessage;
+      }
+      results.push(result);
+    }
+    return results;
   }
 
   async function tryWriteLog(entry) {
@@ -383,6 +617,11 @@ function createAutoReportService(options) {
       return await writeLog(entry);
     } catch (error) {
       entry.logErrorMessage = error.message;
+      try {
+        removeUnloggedPdf(entry);
+      } catch (cleanupError) {
+        entry.logErrorMessage += '，清理未入库文件失败 ' + cleanupError.message;
+      }
       return null;
     }
   }
@@ -420,6 +659,7 @@ function createAutoReportService(options) {
       minScore,
       summaryVersion = 'short',
       triggerType = 'manual',
+      editions = [],
     } = params;
 
     // 先解析模型和 Prompt；即使本周期没有新闻，也不能把损坏的显式引用静默记为 skipped。
@@ -453,6 +693,7 @@ function createAutoReportService(options) {
       const skippedLogEntry = { ...skipped, triggerType };
       skipped.logId = await tryWriteLog(skippedLogEntry);
       skipped.logErrorMessage = skippedLogEntry.logErrorMessage;
+      skipped.editions = await writeEditionLogs({ ...skipped, triggerType }, editions);
       return skipped;
     }
 
@@ -493,6 +734,7 @@ function createAutoReportService(options) {
     );
 
     const modelName = modelConfig.label || modelConfig.model;
+    const generatedAt = now();
     let pdfStatus = 'pending';
     let pdfPath = null;
     let pdfFilename = null;
@@ -500,9 +742,7 @@ function createAutoReportService(options) {
 
     try {
       if (!renderPdf) throw new Error('PDF renderer is not configured');
-      fs.mkdirSync(outputDir, { recursive: true });
-      pdfFilename = buildPdfFilename({ keyword, modelName, includeContact: true, date: now() });
-      const pdfFilePath = path.join(outputDir, pdfFilename);
+      pdfFilename = buildPdfFilename({ keyword, modelName, includeContact: true, date: generatedAt });
       const pdfBuffer = await renderPdf({
         keyword,
         startDate,
@@ -513,9 +753,7 @@ function createAutoReportService(options) {
         reportContent,
         includeContact: true,
       });
-      fs.writeFileSync(pdfFilePath, pdfBuffer);
-      // 持久化 release 相对引用：新版本按文件名映射到 shared，旧版本回滚时也能沿 data 符号链接读取。
-      pdfPath = path.join('data', 'auto-report-pdfs', pdfFilename);
+      pdfPath = publishPdf(outputDir, insertResult.insertId, pdfBuffer);
       pdfStatus = 'success';
     } catch (error) {
       pdfStatus = 'error';
@@ -526,6 +764,8 @@ function createAutoReportService(options) {
       keyword,
       startDate,
       endDate,
+      triggerType,
+      runAt: generatedAt,
       status: 'success',
       reportId: insertResult.insertId,
       newsCount: newsRows.length,
@@ -544,9 +784,9 @@ function createAutoReportService(options) {
       sourceWordCount,
       promptCharCount,
     };
-    const resultLogEntry = { ...result, triggerType };
-    result.logId = await tryWriteLog(resultLogEntry);
-    result.logErrorMessage = resultLogEntry.logErrorMessage;
+    result.logId = await tryWriteLog(result);
+    const reportPayload = { keyword, startDate, endDate, newsCount: newsRows.length, totalNewsCount, reportContent };
+    result.editions = await writeEditionLogs(result, editions, reportPayload, modelName, generatedAt);
     return result;
   }
 
@@ -590,11 +830,15 @@ function createAutoReportService(options) {
         const failedLogEntry = { ...failed, triggerType };
         failed.logId = await tryWriteLog(failedLogEntry);
         failed.logErrorMessage = failedLogEntry.logErrorMessage;
+        failed.editions = await writeEditionLogs({ ...failed, triggerType }, keywordConfig.editions || []);
         results.push(failed);
       }
     }
 
-    return { status: 'completed', ...range, results };
+    const incomplete = results.some(item => [item, ...(item.editions || [])].some(
+      log => log.logErrorMessage || log.pdfStatus === 'error' || log.status === 'error'
+    ));
+    return { status: incomplete ? 'partial_failure' : 'completed', ...range, results };
   }
 
   return {
@@ -602,6 +846,8 @@ function createAutoReportService(options) {
     generateReportForKeyword,
     queryNews,
     readConfig,
+    findEdition,
+    saveEdition,
     runAutoReportCycle,
     writeLog,
   };
@@ -629,8 +875,13 @@ async function defaultCallLlm({ modelConfig, systemPrompt, userPrompt, timeoutMs
 
 module.exports = {
   DEFAULT_AUTO_REPORT_CONFIG,
+  EDITION_LAYOUTS,
+  validateEditionBindings,
+  validEditionOwner,
   buildAutoReportConfig,
   canUserAccessAutoReport,
+  getUserEditionKeywords,
+  normalizeEditions,
   createAutoReportService,
   defaultCallLlm,
   getAutoReportWeekRange,

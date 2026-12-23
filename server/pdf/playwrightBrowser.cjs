@@ -34,7 +34,13 @@ async function getPdfBrowser() {
   return browserPromise;
 }
 
+// Only one-shot callers own the process-wide browser lifecycle.
+async function closePdfBrowser() {
+  if (browserPromise) await (await browserPromise).close();
+}
+
 module.exports = {
+  closePdfBrowser,
   PdfRendererUnavailableError,
   getPdfBrowser,
 };

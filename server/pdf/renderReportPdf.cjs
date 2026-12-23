@@ -9,19 +9,21 @@ function sanitizeFilenamePart(value = '') {
     .trim();
 }
 
-function buildReportPdfFilename({ keyword, modelName, includeContact = false, date = new Date() }) {
+function buildReportPdfFilename({ keyword, modelName, includeContact = false, edition = false, date = new Date() }) {
   const dateText = date.toISOString().split('T')[0];
   const safeKeyword = sanitizeFilenamePart(keyword || '未命名');
   const safeModel = sanitizeFilenamePart(modelName || 'DeepSeek R1');
-  const contactSuffix = includeContact ? '_带联系方式' : '';
-  return `AI新闻周报_${safeKeyword}_${safeModel}${contactSuffix}_${dateText}.pdf`;
+  const contactSuffix = includeContact && !edition ? '_带联系方式' : '';
+  const editionSuffix = edition ? '_专属版' : '';
+  return `AI新闻周报_${safeKeyword}_${safeModel}${contactSuffix}${editionSuffix}_${dateText}.pdf`;
 }
 
 async function renderReportPdf(payload) {
   const browser = await getPdfBrowser();
   const page = await browser.newPage({
     viewport: {
-      width: 1240,
+      // Measure table overflow at the A4 print width, excluding both 14mm margins.
+      width: Math.floor((210 - 2 * 14) * 96 / 25.4),
       height: 1754,
       deviceScaleFactor: 1,
     },
@@ -43,6 +45,13 @@ async function renderReportPdf(payload) {
       if (document.fonts?.ready) {
         await document.fonts.ready;
       }
+      // A single wide cell can make Chromium shrink or clip the entire PDF.
+      // Preserve the original column sizing for tables that already fit.
+      for (const table of document.querySelectorAll('.report-body table')) {
+        if (table.offsetWidth > table.parentElement.clientWidth) {
+          table.style.overflowWrap = 'anywhere';
+        }
+      }
     });
 
     return await page.pdf({
@@ -51,7 +60,7 @@ async function renderReportPdf(payload) {
       displayHeaderFooter: true,
       preferCSSPageSize: true,
       headerTemplate: '<div></div>',
-      footerTemplate: buildFooterTemplate(generatedAt),
+      footerTemplate: buildFooterTemplate(generatedAt, { layout: payload.layout }),
       margin: {
         top: '14mm',
         right: '14mm',

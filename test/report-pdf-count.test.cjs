@@ -32,8 +32,8 @@ test('manual standard/contact PDF counts all period news on the server regardles
 test('all PDF variants show selected/total and never invent a historical total', () => {
   for (const includeContact of [false, true]) {
     const html = buildReportPdfHtml({ keyword: '公积金', newsCount: 21, totalNewsCount: 123, includeContact, reportContentHtml: '<p>正文</p>' });
-    assert.match(html, /<span>21<\/span><span class="report-news-total">\/123<\/span>/);
-    assert.match(html, /\.report-news-count\s*\{\s*white-space: nowrap/);
+    // The selected and total values must be separate so a long pair can wrap at the slash.
+    assert.match(html, /class="report-meta-value report-news-count"><span>21<\/span><span class="report-news-total">\/123<\/span>/);
   }
   assert.match(buildReportPdfHtml({ newsCount: 21 }), /report-news-total">\/—/);
 });

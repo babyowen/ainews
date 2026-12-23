@@ -132,6 +132,7 @@ test('buildAutoReportConfig merges keyword overrides with defaults', () => {
       promptId: 'housing',
       minScore: 4.5,
       summaryVersion: 'short',
+      editions: [],
     },
   ]);
 });
@@ -606,7 +607,9 @@ test('PDF and audit denominator includes low-scored/unscored news, not just sele
   const countQuery = pool.calls.find(c => c.sql.includes('COUNT(*)'));
   assert.deepEqual(countQuery.params, ['公积金', '2026-10-25', '2026-10-31']);
   assert.doesNotMatch(countQuery.sql, /\bscore\b|LIMIT/);
-  assert.equal(pool.calls.find(c => c.sql.includes('INSERT INTO auto_report_log')).params.at(-1), 123);
+  const insertCall = pool.calls.find(c => c.sql.includes('INSERT INTO auto_report_log'));
+  const columns = insertCall.sql.match(/auto_report_log\s*\(([^)]+)\)/)[1].split(',').map(key => key.trim());
+  assert.equal(insertCall.params[columns.indexOf('total_news_count')], 123);
 });
 
 test('failure retains selected counts and input metrics and blocks PDF instead of no-news skip', async () => {

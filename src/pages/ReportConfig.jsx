@@ -404,7 +404,8 @@ const ReportConfig = () => {
   };
 
   const handleResetDefault = async (file) => {
-    if (!window.confirm(`确定要恢复「${file}」的出厂默认吗？该文件在运行时层的自定义内容将被删除。`)) return;
+    const warning = file === 'auto-report-config.json' ? '所有专属版绑定也会清除，历史文件保留。' : '';
+    if (!window.confirm(`确定要恢复「${file}」的出厂默认吗？该文件在运行时层的自定义内容将被删除。${warning}`)) return;
     setResettingFile(file);
     setRuntimeMessage('');
     try {
