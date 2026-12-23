@@ -52,14 +52,6 @@ function normalizeEditions(input) {
   return editions;
 }
 
-// 返回该用户“已启用专属版”的关键词：这些关键词的标准版对他隐藏，只显示专属版。
-function getUserEditionKeywords(config, username, userId = null) {
-  const editions = normalizeEditions(config?.editions);
-  return editions
-    .filter(edition => edition.enabled && edition.username === username && (edition.userId ?? null) === userId)
-    .map(edition => edition.keyword);
-}
-
 // Existing accounts without IDs retain their legacy records. Newly created accounts
 // always carry an immutable ID, even if a previous username becomes available again.
 function validEditionOwner(user, keyword) {
@@ -334,15 +326,15 @@ async function withReportLock(pool, reportId, work) {
   }
 }
 
-// editionKeywords：该用户已启用专属版的关键词（见 getUserEditionKeywords）。
-function canUserAccessAutoReport(user, record, editionKeywords = []) {
+// 关键词权限包含标准版；专属版还需匹配原账号。停用配置只停止后续生成。
+function canUserAccessAutoReport(user, record) {
   if (!user || !record) return false;
   if (user.role === 'admin') return true;
   if (!Array.isArray(user.keywords) || !user.keywords.includes(record.keyword)) return false;
   if (record.edition_username != null || record.edition_user_id != null) {
     return record.edition_username === user.username && (record.edition_user_id ?? null) === (user.userId ?? null);
   }
-  return !editionKeywords.includes(record.keyword);
+  return true;
 }
 
 function sanitizeAutoReportRecord(record) {
@@ -880,7 +872,6 @@ module.exports = {
   validEditionOwner,
   buildAutoReportConfig,
   canUserAccessAutoReport,
-  getUserEditionKeywords,
   normalizeEditions,
   createAutoReportService,
   defaultCallLlm,

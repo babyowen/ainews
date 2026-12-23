@@ -29,11 +29,21 @@ test('manual standard/contact PDF counts all period news on the server regardles
   }
 });
 
-test('all PDF variants show selected/total and never invent a historical total', () => {
+test('standard PDFs show selected/total and never invent a historical total', () => {
   for (const includeContact of [false, true]) {
     const html = buildReportPdfHtml({ keyword: '公积金', newsCount: 21, totalNewsCount: 123, includeContact, reportContentHtml: '<p>正文</p>' });
     // The selected and total values must be separate so a long pair can wrap at the slash.
     assert.match(html, /class="report-meta-value report-news-count"><span>21<\/span><span class="report-news-total">\/123<\/span>/);
   }
   assert.match(buildReportPdfHtml({ newsCount: 21 }), /report-news-total">\/—/);
+});
+
+test('large PDFs emphasize high-scoring news with an optional inline total', () => {
+  const html = (totalNewsCount, newsCount = 13) => buildReportPdfHtml({
+    layout: 'large-no-contact', newsCount, totalNewsCount, includeContact: true,
+  }).replace(/<[^>]+>|\s/g, '');
+  assert.ok(html(113).includes('高分新闻13条（共113条）'));
+  assert.ok(html(null).includes('高分新闻13条AI模型'));
+  assert.ok(html(0, 0).includes('高分新闻0条（共0条）'));
+  assert.doesNotMatch(html(113), /新闻总数|专属版|定制关键词联系人/);
 });

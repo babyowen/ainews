@@ -8,7 +8,6 @@ const {
   buildAutoReportConfig,
   canUserAccessAutoReport,
   createAutoReportService,
-  getUserEditionKeywords,
   normalizeAutoReportConfig,
 } = require('../services/autoReportService.cjs');
 const { createConfigStore } = require('../services/configStore.cjs');
@@ -106,9 +105,6 @@ test('normalizeAutoReportConfig and buildAutoReportConfig sanitize editions and 
   });
   assert.equal(normalized.editions[1].layout, 'large-no-contact');
   assert.equal(normalized.editions[1].enabled, false);
-
-  assert.deepEqual(getUserEditionKeywords(normalized, 'zh'), ['公积金']);
-  assert.deepEqual(getUserEditionKeywords(normalized, 'other'), []);
 
   const built = buildAutoReportConfig(normalized);
   assert.deepEqual(built.enabledKeywords[0].editions, [
@@ -325,14 +321,14 @@ test('canUserAccessAutoReport isolates exclusive editions per user', () => {
   const stdRecord = { keyword: '公积金', edition_username: null };
   const zhRecord = { keyword: '公积金', edition_username: 'zh' };
 
-  assert.equal(canUserAccessAutoReport(admin, stdRecord, []), true);
-  assert.equal(canUserAccessAutoReport(admin, zhRecord, []), true);
+  assert.equal(canUserAccessAutoReport(admin, stdRecord), true);
+  assert.equal(canUserAccessAutoReport(admin, zhRecord), true);
 
-  assert.equal(canUserAccessAutoReport(zh, zhRecord, ['公积金']), true);
-  assert.equal(canUserAccessAutoReport(zh, stdRecord, ['公积金']), false);
+  assert.equal(canUserAccessAutoReport(zh, zhRecord), true);
+  assert.equal(canUserAccessAutoReport(zh, stdRecord), true);
 
-  assert.equal(canUserAccessAutoReport(yzgjj, stdRecord, []), true);
-  assert.equal(canUserAccessAutoReport(yzgjj, zhRecord, []), false);
+  assert.equal(canUserAccessAutoReport(yzgjj, stdRecord), true);
+  assert.equal(canUserAccessAutoReport(yzgjj, zhRecord), false);
 });
 
 test('auto-report download API enforce edition visibility for zh, yzgjj, and admin', async (t) => {
@@ -384,7 +380,7 @@ test('auto-report download API enforce edition visibility for zh, yzgjj, and adm
 
   for (const [token, id, content] of [
     [adminToken, 1, '%PDF-std'], [adminToken, 2, '%PDF-zh'],
-    [zhToken, 2, '%PDF-zh'], [yzgjjToken, 1, '%PDF-std'],
+    [zhToken, 1, '%PDF-std'], [zhToken, 2, '%PDF-zh'], [yzgjjToken, 1, '%PDF-std'],
   ]) {
     const download = await request('GET', '/api/auto-report/download/' + id, null, token);
     assert.equal(download.status, 200);
@@ -393,9 +389,6 @@ test('auto-report download API enforce edition visibility for zh, yzgjj, and adm
   }
   assert.equal((await request('GET', '/api/auto-report/download/invalid', null, zhToken)).status, 400);
   assert.equal((await request('GET', '/api/auto-report/download/2')).status, 401);
-  // Download authorization checks
-  const zhDownloadStd = await request('GET', '/api/auto-report/download/1', null, zhToken);
-  assert.equal(zhDownloadStd.status, 403);
 
   const yzgjjDownloadZh = await request('GET', '/api/auto-report/download/2', null, yzgjjToken);
   assert.equal(yzgjjDownloadZh.status, 403);
@@ -651,7 +644,7 @@ test('recreated usernames cannot inherit sessions, bindings or exclusive downloa
   const config = (await request('GET', '/api/config/auto-report', null, admin)).body;
   const saved = await request('POST', '/api/config/auto-report', { ...config, editions: [binding] }, admin);
   assert.equal(saved.body.config.editions[0].userId, first.userId);
-  assert.deepEqual(getUserEditionKeywords(saved.body.config, 'zh', first.userId), [keyword]);
+  assert.equal(saved.body.config.editions[0].keyword, keyword);
   await request('PUT', '/api/admin/users/zh', { keywords: [] }, admin);
   assert.deepEqual(store.readEffectiveJson(file).editions, []);
   await remove();
@@ -739,9 +732,9 @@ test('history executes row and count filters across accounts, keywords, paginati
       assert.ok(data.every(r => r.week_start === '2026-12-13' && !('pdf_path' in r) && !('edition_user_id' in r)));
       return [pagination.total, data.map(row => row.id)];
     };
-    assert.deepEqual(await read('zh'), [2, [4, 2]]);
-    assert.deepEqual(await read('zh', '?limit=1&page=2'), [2, [2]]);
-    assert.deepEqual(await read('zh', '?keyword=公积金'), [1, [2]]);
+    assert.deepEqual(await read('zh'), [3, [4, 2, 1]]);
+    assert.deepEqual(await read('zh', '?limit=1&page=2'), [3, [2]]);
+    assert.deepEqual(await read('zh', '?keyword=公积金'), [2, [2, 1]]);
     assert.deepEqual(await read('ZH'), [2, [3, 1]]);
     assert.deepEqual(await read('yzgjj'), [1, [1]]);
     assert.deepEqual(await read('empty'), [0, []]);
@@ -754,7 +747,7 @@ test('history executes row and count filters across accounts, keywords, paginati
     store.commitJson(file, { ...store.readDefaultJson(file), editions: [{ ...binding, userId: 'new' }] });
     insert.run(keyword, 'zh', 'new', '2026-12-13', 'new.pdf');
     insert.run(keyword, 'zh', 'NEW', '2026-12-13', 'different-owner.pdf');
-    assert.deepEqual(await read('zh'), [2, [6, 4]]);
+    assert.deepEqual(await read('zh'), [3, [6, 4, 1]]);
   });
 
 test('dry-run recognizes a legacy owner before the account ID column is added',

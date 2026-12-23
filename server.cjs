@@ -32,7 +32,6 @@ const {
   buildAutoReportConfig,
   canUserAccessAutoReport,
   createAutoReportService,
-  getUserEditionKeywords,
   normalizeAutoReportConfig,
   sanitizeAutoReportRecord,
   validateAutoReportConfigReferences,
@@ -1514,14 +1513,11 @@ app.get('/api/auto-report/history', async (req, res) => {
       conditions.push(`HEX(keyword) IN (${exactKeywords(allowedKeywords)})`);
       params.push(...allowedKeywords);
 
-      const editionKeywords = getUserEditionKeywords(readAutoReportConfig(), user.username, user.userId);
       const owner = user.userId ? 'HEX(edition_user_id) = HEX(?)' : 'edition_user_id IS NULL';
-      const exclude = editionKeywords.length ? ` AND HEX(keyword) NOT IN (${exactKeywords(editionKeywords)})` : '';
       conditions.push(`((HEX(edition_username) = HEX(?) AND ${owner})
-        OR (edition_username IS NULL AND edition_user_id IS NULL${exclude}))`);
+        OR (edition_username IS NULL AND edition_user_id IS NULL))`);
       params.push(user.username);
       if (user.userId) params.push(user.userId);
-      params.push(...editionKeywords);
     }
 
     const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -1572,8 +1568,7 @@ app.get('/api/auto-report/download/:logId', async (req, res) => {
     );
     const record = rows[0];
     if (!record) return res.status(404).json({ error: '自动周报记录不存在' });
-    const editionKeywords = getUserEditionKeywords(readAutoReportConfig(), user.username, user.userId);
-    if (!canUserAccessAutoReport(user, record, editionKeywords)) {
+    if (!canUserAccessAutoReport(user, record)) {
       return res.status(403).json({ error: '无权下载该关键词自动周报' });
     }
     const resolvedPdfPath = resolveAutoReportPdfPath(record.pdf_path);

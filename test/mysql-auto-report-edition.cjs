@@ -168,9 +168,9 @@ async function permissions(t, root, connect) {
     }
   }
   await check('admin', [7, 6, 5, 4, 3, 2, 1]);
-  await check('zh', [4, 2]);
-  await check('zh', [2], '?page=2&limit=1', 2);
-  await check('zh', [2], '?keyword=公积金');
+  await check('zh', [4, 2, 1]);
+  await check('zh', [2], '?page=2&limit=1', 3);
+  await check('zh', [2, 1], '?keyword=公积金');
   await check('ZH', [3, 1]);
   await check('yzgjj', [1]);
   await check('empty', []);

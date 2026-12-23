@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { renderReportPdf } = require('../server/pdf/renderReportPdf.cjs');
 const { getPdfBrowser } = require('../server/pdf/playwrightBrowser.cjs');
-const { buildReportPdfHtml } = require('../server/pdf/reportPdfTemplate.cjs');
+const { buildReportPdfHtml, reportSideMarginMm } = require('../server/pdf/reportPdfTemplate.cjs');
 const { renderWeeklyReportMarkdown } = require('../server/pdf/weeklyReportMarkdown.cjs');
 
 const output = process.env.PDF_TEST_OUTPUT_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'weekly-pdf-'));
@@ -51,12 +51,13 @@ async function checkEditions(page) {
     '正文与 `INLINE`', '~~~\nCODEBLOCK\n~~~', link, '| 项目 | 数据 |\n|---|---|\n| 1 | ' + cell + ' |',
   ].join('\n\n');
   const selectors = [
-    '.report-brand', '.report-title', '.report-subtitle', '.report-meta-label', '.report-meta-value',
-    '.report-news-count', '.report-news-total', '.report-model-value', '.report-body p', 'td',
+    '.report-brand', '.report-title', '.report-meta-label', '.report-meta-value',
+    '.report-news-count', '.report-model-value', '.report-body p', 'td',
     'pre', 'pre code', 'p code', ...[1, 2, 3, 4, 5, 6].map(i => '.report-body h' + i),
   ];
   let standard;
   for (const layout of ['standard', 'large-no-contact']) {
+    await page.setViewportSize({ width: Math.floor((210 - 2 * reportSideMarginMm(layout)) * 96 / 25.4), height: 1000 });
     const data = {
       ...payload, layout, includeContact: true, reportContent, keyword: '公积金',
       newsCount: 12345678, totalNewsCount: 98765432, modelName: 'M'.repeat(28),
@@ -66,19 +67,52 @@ async function checkEditions(page) {
     const metrics = await page.evaluate(selectors => ({
       sizes: selectors.map(selector => parseFloat(getComputedStyle(document.querySelector(selector)).fontSize) * 0.75),
       fits: [...document.querySelectorAll('.report-meta-value')].every(el => el.scrollWidth <= el.clientWidth + 1),
+      cards: [...document.querySelectorAll('.report-meta-card')].map(el => el.textContent.replace(/\s/g, '')),
+      totalSize: parseFloat(getComputedStyle(document.querySelector('.report-news-total')).fontSize) * 0.75,
     }), selectors);
     assert.ok(metrics.fits, layout + ': print overflow can scale the entire PDF');
-    if (layout === 'standard') standard = metrics.sizes;
-    else selectors.forEach((name, i) => assert.ok(Math.abs(metrics.sizes[i] - standard[i] - 2) < 0.01, name + ' must grow by 2pt'));
+    if (layout === 'standard') {
+      assert.equal(metrics.cards[1], '新闻数量12345678/98765432');
+      standard = metrics.sizes;
+    } else {
+      assert.equal(metrics.cards.length, 3);
+      assert.equal(metrics.cards[1], '高分新闻12345678条（共98765432条）');
+      assert.ok(Math.abs(metrics.totalSize - 11) < 0.01);
+      selectors.forEach((name, i) => assert.ok(Math.abs(metrics.sizes[i] - standard[i] - 2) < 0.01, name + ' must grow by 2pt'));
+    }
 
     const pdf = path.join(output, layout + '-wide.pdf');
     fs.writeFileSync(pdf, await renderReportPdf(data));
     // Content stream order keeps wrapped counts together across adjacent cards.
     const text = extractText(pdf, '-raw').replace(/\s/g, '');
     assert.equal(text.includes('定制关键词联系人'), layout === 'standard');
-    for (const value of [link, cell, data.modelName, '12345678/98765432', 'CODEBLOCK']) {
+    assert.ok(!text.includes('专属版'));
+    const counts = layout === 'standard' ? ['12345678/98765432'] : ['高分新闻12345678条（共98765432条）'];
+    for (const value of [link, cell, data.modelName, ...counts, 'CODEBLOCK']) {
       assert.ok(text.includes(value), layout + ' clipped ' + value.slice(-12));
     }
+  }
+}
+
+// A typical long news item fits on a fresh page. Keeping such items together
+// used to waste nearly half of every page, even though oversized items split.
+async function checkNewsPagination() {
+  const items = Array.from({ length: 8 }, (_, i) =>
+    `- **NEWS${i}** ${'缴存职工可以在线查询办理进度。'.repeat(28)} END${i}`);
+  const pdf = path.join(output, 'large-news-list.pdf');
+  fs.writeFileSync(pdf, await renderReportPdf({
+    ...payload, layout: 'large-no-contact',
+    reportContent: ['## 本周动态', items.slice(0, 4).join('\n\n'), '### 业务进展', items.slice(4).join('\n')].join('\n\n'),
+  }));
+  // Read in visual order and join lines that straddle a printed footer.
+  const text = extractText(pdf).replace(/\s/g, '').replace(/KeyDigest[\d/:]+第\d+\/\d+页/g, '');
+  assert.equal(text.split('缴存职工可以在线查询办理进度。').length - 1, 28 * items.length);
+  const pages = extractText(pdf, '-bbox').match(/<page\b[\s\S]*?<\/page>/g);
+  assert.ok(pages.length > 2);
+  // A4 body ends around 791pt. Allow a heading and two lines to move together.
+  for (const [index, page] of pages.slice(0, -1).entries()) {
+    const bottoms = [...page.matchAll(/<word [^>]*yMax="([\d.]+)"/g)].map(m => Number(m[1])).filter(y => y < 805);
+    assert.ok(Math.max(...bottoms) > 680, `news list left excessive whitespace on page ${index + 1}`);
   }
 }
 
@@ -131,12 +165,18 @@ async function checkEditions(page) {
     fs.mkdirSync(output, { recursive: true });
     await checkEditions(header);
     await header.close();
+    await checkNewsPagination();
 
     for (const layout of ['standard', 'large-no-contact']) {
       const pdf = path.join(output, layout + '-pagination-edge-cases.pdf');
       fs.writeFileSync(pdf, await renderReportPdf({ ...payload, layout }));
       const text = extractText(pdf);
-      assert.match(text, /1\s*\/\s*123/);
+      if (layout === 'standard') assert.match(text, /1\s*\/\s*123/);
+      else {
+        const raw = extractText(pdf, '-raw').replace(/\s/g, '');
+        assert.ok(raw.includes('高分新闻1条（共123条）'));
+        assert.ok(!raw.includes('专属版'));
+      }
       for (const value of markers) {
         assert.equal(text.split(value).length - 1, 1, `${value} must appear exactly once, including oversized rows/items`);
       }
@@ -146,7 +186,9 @@ async function checkEditions(page) {
       for (const [i, content] of pages.entries()) {
         assert.ok(content.replace(/\s/g, '').includes(`第${i + 1}/${pages.length}页`));
         assert.match(content, /\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}/);
-        assert.ok(content.replace(/第\s*\d+\s*\/\s*\d+\s*页/g, '').replace(/\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}/g, '').trim(), `Page ${i + 1} must have body content`);
+        const body = content.replace(/KeyDigest/g, '').replace(/第\s*\d+\s*\/\s*\d+\s*页/g, '')
+          .replace(/\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}/g, '').trim();
+        assert.ok(body, `Page ${i + 1} must have body content`);
       }
       console.log(JSON.stringify({ status: 'passed', markers: markers.length, pages: pages.length, pdf }));
     }

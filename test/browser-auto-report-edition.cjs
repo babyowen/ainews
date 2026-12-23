@@ -38,15 +38,20 @@ async function check(browser, mode) {
         { username: 'unrelated', keywords: ['养老'], role: 'restricted' },
       ] } });
     }
-    if (url === '/api/auto-report/history') return route.fulfill({ json: { data: [{
-      id: 2, keyword, edition_username: mode === 'yzgjj' ? null : 'zh', status: 'success', pdf_status: 'success',
-    }] } });
+    if (url === '/api/auto-report/history') {
+      const standard = { id: 1, keyword, edition_username: null, status: 'success', pdf_status: 'success' };
+      const special = { ...standard, id: 2, edition_username: 'zh' };
+      return route.fulfill({ json: { data: mode === 'yzgjj' ? [standard] : [special, standard] } });
+    }
     return route.fulfill({ json: [] });
   });
   try {
     await page.goto('http://fixture.invalid/auto-report');
-    const label = await page.locator('.arc-history-keyword').textContent();
-    assert.equal(label, keyword + (admin ? 'zh 专属版' : mode === 'zh' ? '专属版' : ''));
+    const labels = page.locator('.arc-history-keyword');
+    await labels.first().waitFor();
+    const expected = [keyword + '标准版'];
+    if (mode !== 'yzgjj') expected.unshift(keyword + (admin ? 'zh 专属版' : '专属版'));
+    assert.deepEqual(await labels.allTextContents(), expected);
     assert.equal(await page.locator('.arc-editions-section').count(), Number(admin));
     if (!admin) return;
     const save = page.getByRole('button', { name: '保存配置' });

@@ -84,7 +84,7 @@ admin-only:
 - `GET /api/auto-report/history`
 - `GET /api/auto-report/download/:logId`
 
-`history` 和 `download` 会按用户关键词权限过滤。admin 可查看全部关键词；restricted 用户只能查看或下载自己有权限关键词的记录。下载端点会校验 PDF 路径必须位于 `data/auto-report-pdfs` 下。
+`history` 和 `download` 采用相同的权限规则。admin 可查看和下载全部版本。restricted 用户可以下载已授权关键词的所有标准版，以及用户名和账号 ID 均匹配本人的专属版。停用版式后不再生成新的专属版，仍可访问已有记录。撤销关键词权限后，两种版本都不可访问。下载端点会校验 PDF 路径必须位于 `data/auto-report-pdfs` 下。
 
 ## 本地 MySQL 集成测试
 
