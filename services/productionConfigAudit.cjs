@@ -84,6 +84,11 @@ function auditProductionConfig({ sourceConfig, baselineConfig = path.join(__dirn
         if (prompts.length === 1) prompts[0].isDefault = true;
       }
       if (name === 'auto-report-config.json') {
+        // Older single-layer installations predate editions. Never accept a
+        // nonempty override, an invalid value, or unrelated drift here.
+        if (!Object.hasOwn(source, 'editions') && Array.isArray(canonical.editions) && !canonical.editions.length) {
+          source.editions = [];
+        }
         const groups = [source.defaults, ...Object.values(source.keywords || {})];
         for (const group of groups) {
           if (group && LEGACY_KEYS.has(group.modelKey || '')) group.modelKey = targetAutoReportModelKey;
@@ -99,7 +104,7 @@ function auditProductionConfig({ sourceConfig, baselineConfig = path.join(__dirn
         }
       }
       if (semanticHash(source) !== semanticHash(canonical)) differences.push(name);
-      else transforms.push(`${name}: 已确认的模型引用、默认 Prompt 标记或烟草服务银行 v1 修正`);
+      else transforms.push(`${name}: 已确认的旧版配置兼容转换（含缺省空专属版）`);
     } catch {
       differences.push(`${name}（缺失、格式错误或非普通文件）`);
     }

@@ -66,6 +66,8 @@ export default function AutoReportConfigPage() {
   const [promptConfig, setPromptConfig] = useState({});
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [configReady, setConfigReady] = useState(false);
+  const [reload, setReload] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -117,6 +119,7 @@ export default function AutoReportConfigPage() {
     let active = true;
     async function load() {
       setLoading(true);
+      setConfigReady(false);
       try {
         const [modelRes, promptRes] = await Promise.all([
           fetch('/api/weekly-report/models', { headers }).then(async (res) => {
@@ -135,12 +138,18 @@ export default function AutoReportConfigPage() {
         if (isAdmin) {
           const [configRes, usersRes] = await Promise.all([
             fetchAutoReportConfig(headers),
-            fetch('/api/admin/users', { headers }).then(res => (res.ok ? res.json() : null)).catch(() => null),
+            fetch('/api/admin/users', { headers }).then(async res => {
+              if (!res.ok) throw new Error(`加载专属版用户失败，HTTP ${res.status}`);
+              return res.json();
+            }),
           ]);
           if (!active) return;
-          setConfig(configRes ? { ...EMPTY_CONFIG, ...configRes, editions: configRes.editions || [] } : EMPTY_CONFIG);
-          const nonAdminUsers = (usersRes?.users || []).filter(u => u.role !== 'admin' && u.username !== 'admin');
-          setAvailableUsers(nonAdminUsers);
+          if (!configRes?.revision || !configRes.keywords || !Array.isArray(configRes.editions)
+              || !Array.isArray(usersRes?.users)) throw new Error('配置或用户列表不完整，请重试');
+          setConfig(configRes);
+          setAvailableUsers(usersRes.users.filter(u => u.role === 'restricted' && /^[A-Za-z0-9_.-]{1,64}$/.test(u.username)));
+          setNewEdition({ username: '', keyword: '', layout: 'large-no-contact' });
+          setConfigReady(true);
         }
       } catch (error) {
         if (active) {
@@ -153,7 +162,7 @@ export default function AutoReportConfigPage() {
     }
     load();
     return () => { active = false; };
-  }, [headers, isAdmin]);
+  }, [headers, isAdmin, reload]);
 
   useEffect(() => {
     loadHistory();
@@ -214,7 +223,7 @@ export default function AutoReportConfigPage() {
   const handleAddEdition = () => {
     const username = newEdition.username.trim();
     const keyword = newEdition.keyword.trim();
-    if (!username || !keyword) {
+    if (!selectedEditionUser || !editionKeywordOptions.includes(keyword)) {
       setMessageType('error');
       setMessage('请选择用户和关键词后再添加专属版');
       return;
@@ -230,7 +239,7 @@ export default function AutoReportConfigPage() {
       ...current,
       editions: [
         ...(current.editions || []),
-        { id, username, keyword, layout: newEdition.layout || 'large-no-contact', enabled: true },
+        { id, username, userId: selectedEditionUser.userId, keyword, layout: newEdition.layout || 'large-no-contact', enabled: true },
       ],
     }));
     setNewEdition(current => ({ ...current, username: '', keyword: '' }));
@@ -241,32 +250,23 @@ export default function AutoReportConfigPage() {
     [availableUsers, newEdition.username]
   );
 
-  const editionKeywordOptions = useMemo(() => {
-    if (selectedEditionUser?.keywords?.length) {
-      return selectedEditionUser.keywords.filter(kw => configurableKeywords.includes(kw));
-    }
-    return configurableKeywords;
-  }, [configurableKeywords, selectedEditionUser]);
+  const editionKeywordOptions = selectedEditionUser?.keywords?.filter(kw => configurableKeywords.includes(kw)) || [];
 
   const handleSave = async () => {
+    if (!configReady || saving || loading) return;
     setSaving(true);
     setMessage('');
     try {
-      const allowed = new Set(configurableKeywords);
-      const prunedKeywords = Object.fromEntries(
-        Object.entries(config.keywords || {}).filter(([keyword]) => allowed.has(keyword))
-      );
-      const hasEnabledKeyword = Object.values(prunedKeywords).some(item => item?.enabled);
       const result = await saveAutoReportConfig({
         ...config,
-        enabled: hasEnabledKeyword,
-        keywords: prunedKeywords,
-        editions: config.editions || [],
+        enabled: Object.values(config.keywords).some(item => item?.enabled),
       }, headers);
-      setConfig({ ...EMPTY_CONFIG, ...result.config, editions: result.config?.editions || [] });
+      if (!result.config?.revision) throw new Error('保存响应不完整，请刷新后核对配置');
+      setConfig(result.config);
       setMessageType('success');
       setMessage('自动周报配置已保存');
     } catch (error) {
+      if (error.status === 409) setConfigReady(false);
       setMessageType('error');
       setMessage(error.message);
     } finally {
@@ -331,6 +331,12 @@ export default function AutoReportConfigPage() {
             </div>
           </div>
 
+          {!loading && !configReady && (
+            <button type="button" className="arc-icon-btn" onClick={() => { setMessage(''); setReload(n => n + 1); }}>
+              重新加载配置
+            </button>
+          )}
+          <fieldset className="arc-config-fields" disabled={!configReady || loading || saving}>
           <div className="arc-keyword-table-wrap">
             <table className="arc-table arc-config-table">
               <thead>
@@ -393,7 +399,7 @@ export default function AutoReportConfigPage() {
           <div className="arc-editions-section">
             <div className="arc-editions-header">
               <h3>用户专属版式</h3>
-              <p>复用同一份周报正文，为指定用户额外渲染一份专属版式 PDF（不增加模型调用）。该用户只看到自己的专属版，其他用户仍看标准版。</p>
+              <p>复用同一份周报正文，为指定用户额外渲染一份专属版式 PDF（不增加模型调用）。该用户只看到自己的专属版，其他用户仍看标准版。停用后本人仍可访问原有专属记录，并恢复标准版访问。</p>
             </div>
 
             {(config.editions || []).length > 0 && (
@@ -450,7 +456,8 @@ export default function AutoReportConfigPage() {
                 onChange={event => {
                   const nextUser = event.target.value;
                   const matched = availableUsers.find(u => u.username === nextUser);
-                  const autoKeyword = matched?.keywords?.length === 1 ? matched.keywords[0] : '';
+                  const options = matched?.keywords?.filter(kw => configurableKeywords.includes(kw)) || [];
+                  const autoKeyword = options.length === 1 ? options[0] : '';
                   setNewEdition(current => ({ ...current, username: nextUser, keyword: autoKeyword }));
                 }}
               >
@@ -476,15 +483,19 @@ export default function AutoReportConfigPage() {
               >
                 {EDITION_LAYOUT_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
               </select>
-              <button type="button" className="arc-icon-btn" onClick={handleAddEdition}>
+              <button type="button" className="arc-icon-btn" onClick={handleAddEdition} disabled={!editionKeywordOptions.includes(newEdition.keyword)}>
                 <Plus size={15} />
                 添加专属版
               </button>
             </div>
           </div>
 
+            {selectedEditionUser && !editionKeywordOptions.length && <p>该用户没有可配置的关键词。</p>}
+            {config.editions.some(item => item.enabled && !config.keywords[item.keyword]?.enabled) &&
+              <p>部分专属版对应的关键词未开启自动运行，开启后才会生成新报告。</p>}
+          </fieldset>
           <div className="arc-actions">
-            <button type="button" className="arc-primary-btn" onClick={handleSave} disabled={saving || loading}>
+            <button type="button" className="arc-primary-btn" onClick={handleSave} disabled={saving || loading || !configReady}>
               <Save size={16} />
               {saving ? '保存中' : '保存配置'}
             </button>

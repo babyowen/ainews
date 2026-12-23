@@ -608,7 +608,8 @@ test('PDF and audit denominator includes low-scored/unscored news, not just sele
   assert.deepEqual(countQuery.params, ['公积金', '2026-10-25', '2026-10-31']);
   assert.doesNotMatch(countQuery.sql, /\bscore\b|LIMIT/);
   const insertCall = pool.calls.find(c => c.sql.includes('INSERT INTO auto_report_log'));
-  assert.equal(insertCall.params[22], 123);
+  const columns = insertCall.sql.match(/auto_report_log\s*\(([^)]+)\)/)[1].split(',').map(key => key.trim());
+  assert.equal(insertCall.params[columns.indexOf('total_news_count')], 123);
 });
 
 test('failure retains selected counts and input metrics and blocks PDF instead of no-news skip', async () => {

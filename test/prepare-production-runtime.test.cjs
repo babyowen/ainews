@@ -158,6 +158,19 @@ test('only approved legacy model and prompt-reference conversions pass migration
   assert.equal(fs.existsSync(targetRoot), false);
 });
 
+test('only an omitted legacy editions field is equivalent to the default empty list', () => {
+  const { sourceConfig, targetRoot } = fixture();
+  const file = path.join(sourceConfig, 'auto-report-config.json');
+  const auto = JSON.parse(fs.readFileSync(file));
+  delete auto.editions;
+  fs.writeFileSync(file, JSON.stringify(auto));
+  assert.doesNotThrow(() => prepareProductionRuntime({ sourceConfig, targetRoot, dryRun: true }));
+  for (const editions of [null, {}, [{ username: 'custom' }]]) {
+    fs.writeFileSync(file, JSON.stringify({ ...auto, editions }));
+    assert.throws(() => prepareProductionRuntime({ sourceConfig, targetRoot, dryRun: true }), /auto-report-config/);
+  }
+});
+
 test('audited legacy model snapshots are accepted, but edited endpoints are rejected', () => {
   const { sourceConfig, targetRoot } = fixture();
   for (const name of ['llm-config.json', 'weekly-report-models.json']) {

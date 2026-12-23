@@ -73,23 +73,38 @@ const payload = {
         }
       }
     }
+    for (const modelName of ['DeepSeek V4 Pro', 'International-Model-20261220', 'M'.repeat(100)]) {
+      await header.setContent(buildReportPdfHtml({
+        ...payload, modelName, newsCount: 12345678, totalNewsCount: 12345678,
+        layout: 'large-no-contact', includeContact: true, reportContentHtml: '<p>专属正文</p>',
+      }));
+      await header.evaluate(() => document.fonts.ready);
+      assert.equal(await header.locator('.report-contact').count(), 0);
+      assert.ok(await header.locator('.report-meta-value').evaluateAll(nodes =>
+        nodes.every(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1)));
+      assert.ok(await header.locator('.report-body p').evaluate(el =>
+        Math.abs(parseFloat(getComputedStyle(el).fontSize) * 0.75 - 14) < 0.01));
+    }
     await header.close();
 
     fs.mkdirSync(output, { recursive: true });
-    const pdf = path.join(output, 'pagination-edge-cases.pdf');
-    fs.writeFileSync(pdf, await renderReportPdf(payload));
-    const text = execFileSync(process.env.PDFTOTEXT_BIN || 'pdftotext', ['-layout', pdf, '-'], { encoding: 'utf8' });
-    assert.match(text, /1\s*\/\s*123/);
-    for (const value of markers) {
-      assert.equal(text.split(value).length - 1, 1, `${value} must appear exactly once, including oversized rows/items`);
+    for (const layout of ['standard', 'large-no-contact']) {
+      const pdf = path.join(output, layout + '-pagination-edge-cases.pdf');
+      fs.writeFileSync(pdf, await renderReportPdf({ ...payload, layout }));
+      const text = execFileSync(process.env.PDFTOTEXT_BIN || 'pdftotext', ['-layout', pdf, '-'], { encoding: 'utf8' });
+      assert.match(text, /1\s*\/\s*123/);
+      for (const value of markers) {
+        assert.equal(text.split(value).length - 1, 1, `${value} must appear exactly once, including oversized rows/items`);
+      }
+      assert.ok(text.split('TABLE_HEADER').length - 1 >= 2, 'A split table must repeat its header');
+      const pages = text.split('\f').filter(p => p.trim());
+      assert.ok(pages.length > 3, 'Fixture must exercise pagination');
+      for (const [i, content] of pages.entries()) {
+        assert.match(content, /第\s*\d+\s*\/\s*\d+\s*页/);
+        assert.ok(content.replace(/第\s*\d+\s*\/\s*\d+\s*页/g, '').replace(/\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}/g, '').trim(), `Page ${i + 1} must have body content`);
+      }
+      console.log(JSON.stringify({ status: 'passed', markers: markers.length, pages: pages.length, pdf }));
     }
-    assert.ok(text.split('TABLE_HEADER').length - 1 >= 2, 'A split table must repeat its header');
-    const pages = text.split('\f').filter(p => p.trim());
-    assert.ok(pages.length > 3, 'Fixture must exercise pagination');
-    for (const [i, content] of pages.entries()) {
-      assert.ok(content.replace(/第\s*\d+\s*\/\s*\d+\s*页/g, '').replace(/\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}/g, '').trim(), `Page ${i + 1} must have body content`);
-    }
-    console.log(JSON.stringify({ status: 'passed', markers: markers.length, pages: pages.length, pdf }));
   } finally {
     await browser.close();
   }

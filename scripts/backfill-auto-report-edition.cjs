@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 'use strict';
 
-const fs = require('node:fs');
+const { parseArgs } = require('node:util');
+const { createConfigStore } = require('../services/configStore.cjs');
+const { closePdfBrowser } = require('../server/pdf/playwrightBrowser.cjs');
 const path = require('node:path');
 const {
   EDITION_LAYOUTS,
-  buildEditionStorageFilename,
+  validateEditionBindings,
   createAutoReportService,
 } = require('../services/autoReportService.cjs');
 const { resolveAppDataDir } = require('../services/appDataPaths.cjs');
@@ -28,37 +30,29 @@ function formatYmd(value) {
 }
 
 function parseCliArgs(argv) {
+  const { values } = parseArgs({
+    args: argv, strict: true, allowPositionals: false,
+    options: {
+      username: { type: 'string' }, keyword: { type: 'string' },
+      weeks: { type: 'string', default: '2' },
+      layout: { type: 'string', default: 'large-no-contact' },
+      'dry-run': { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' },
+    },
+  });
   const args = {
-    username: '',
-    keyword: '',
-    weeks: 2,
-    layout: 'large-no-contact',
-    dryRun: false,
+    username: values.username, keyword: values.keyword,
+    weeks: /^\d+$/.test(values.weeks) ? Number(values.weeks) : NaN,
+    layout: values.layout, dryRun: values['dry-run'], help: values.help,
   };
-  for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i];
-    if (token === '--dry-run') {
-      args.dryRun = true;
-    } else if (token === '--username' && argv[i + 1]) {
-      args.username = argv[++i];
-    } else if (token === '--keyword' && argv[i + 1]) {
-      args.keyword = argv[++i];
-    } else if (token === '--weeks' && argv[i + 1]) {
-      args.weeks = Number.parseInt(argv[++i], 10);
-    } else if (token === '--layout' && argv[i + 1]) {
-      args.layout = argv[++i];
-    } else if (token === '--help' || token === '-h') {
-      args.help = true;
-    }
-  }
+  if (!args.help) validateArgs(args);
   return args;
 }
 
 function validateArgs({ username, keyword, weeks, layout }) {
-  if (!USERNAME_PATTERN.test(String(username || '').trim()) || username === 'admin') {
+  if (!username || !USERNAME_PATTERN.test(username) || username === 'admin') {
     throw new Error(`无效的专属版用户名: ${username || '(空)'}`);
   }
-  if (!String(keyword || '').trim()) {
+  if (!keyword || keyword.trim() !== keyword) {
     throw new Error('缺少 --keyword 参数');
   }
   if (!Number.isInteger(weeks) || weeks < 1 || weeks > 52) {
@@ -73,23 +67,42 @@ function resolveModelLabel(row, getModel) {
   if (row.model_key && typeof getModel === 'function') {
     try {
       const model = getModel(row.model_key);
-      if (model?.label) return model.label;
+      if (model?.label && model.key === row.model_key && (!row.model_used || row.model_used === model.model)) {
+        return model.label;
+      }
     } catch {
-      // 历史记录可能引用旧模型 key，回退到已保存的 model_used。
+      // A retired model must not be relabeled as today's default.
     }
   }
-  return row.model_used || 'DeepSeek V4 Pro';
+  return row.model_used || row.model_key || '未知模型';
 }
 
-async function hasEditionColumns(pool) {
-  const [columns] = await pool.query('SHOW COLUMNS FROM auto_report_log');
+async function inspectLogSchema(pool) {
+  let columns;
+  try {
+    [columns] = await pool.query('SHOW COLUMNS FROM auto_report_log');
+  } catch (error) {
+    if (error.code === 'ER_NO_SUCH_TABLE') throw new Error('auto_report_log 尚未初始化，预览未写入任何数据');
+    throw error;
+  }
   const names = new Set(columns.map(column => column.Field));
-  return names.has('edition_username') && names.has('edition_layout');
+  const required = [
+    'id', 'keyword', 'run_at', 'week_start', 'week_end', 'status', 'report_id',
+    'news_count', 'total_news_count', 'model_used', 'model_key', 'prompt_id', 'prompt_name',
+    'min_score', 'summary_version', 'source_word_count', 'prompt_char_count', 'pdf_status', 'pdf_filename', 'pdf_path',
+  ];
+  const missing = required.filter(name => !names.has(name));
+  if (missing.length) throw new Error('请先完成日志表迁移，缺少字段 ' + missing.join(', '));
+  if (!names.has('edition_username') && (names.has('edition_layout') || names.has('edition_user_id'))) {
+    throw new Error('专属版字段不完整，请先完成日志表迁移');
+  }
+  return names;
 }
 
 async function backfillAutoReportEdition({
   pool,
   username,
+  userId,
   keyword,
   weeks = 2,
   layout = 'large-no-contact',
@@ -120,149 +133,64 @@ async function backfillAutoReportEdition({
     }
   }
 
-  const editionColumnsReady = dryRun ? await hasEditionColumns(pool) : true;
-  const standardWhere = editionColumnsReady ? 'AND l.edition_username IS NULL' : '';
-
-  const [candidateRows] = await pool.query(
-    `SELECT l.id, l.run_at, l.week_start, l.week_end, l.keyword, l.report_id, l.news_count, l.total_news_count,
-            l.model_used, l.model_key, l.prompt_id, l.prompt_name, l.min_score, l.summary_version,
-            l.source_word_count, l.prompt_char_count, r.report_content
-     FROM auto_report_log l
-     INNER JOIN weekly_reports r ON r.id = l.report_id
-     WHERE l.keyword = ?
-       AND l.status = 'success'
-       AND l.report_id IS NOT NULL
-       ${standardWhere}
-     ORDER BY l.week_end DESC, l.run_at DESC, l.id DESC
-     LIMIT ?`,
-    [keyword, Math.max(weeks * 5, 20)]
+  const columns = await inspectLogSchema(pool);
+  const identityReady = columns.has('edition_user_id') && columns.has('edition_layout');
+  const standardWhere = [
+    columns.has('edition_username') ? 'AND l.edition_username IS NULL' : '',
+    columns.has('edition_user_id') ? 'AND l.edition_user_id IS NULL' : '',
+  ].join(' ');
+  const edition = { username, userId, layout };
+  // LIMIT applies to periods, not attempts. Do not require MySQL 8 window functions.
+  const sourceWhere = `l.keyword = ? AND HEX(l.keyword) = HEX(?) AND l.status = 'success'
+    AND l.pdf_status = 'success' ${standardWhere}`;
+  const [periods] = await pool.query(
+    `SELECT DISTINCT l.week_start, l.week_end
+     FROM auto_report_log l INNER JOIN weekly_reports r ON r.id = l.report_id
+     WHERE ${sourceWhere} ORDER BY l.week_end DESC, l.week_start DESC LIMIT ?`,
+    [keyword, keyword, weeks]
   );
-
-  // 每个报告周期（week_start ~ week_end）只取最新的一条标准成功记录。
-  const selectedRows = [];
-  const seenWeeks = new Set();
-  for (const row of candidateRows) {
-    const startDate = formatYmd(row.week_start);
-    const endDate = formatYmd(row.week_end);
-    const weekKey = `${startDate}_${endDate}`;
-    if (seenWeeks.has(weekKey)) continue;
-    seenWeeks.add(weekKey);
-    selectedRows.push({ ...row, startDate, endDate });
-    if (selectedRows.length >= weeks) break;
-  }
-
-  const includeContact = EDITION_LAYOUTS[layout].includeContact;
   const results = [];
-
-  for (const row of selectedRows) {
-    let alreadyExists = false;
-    if (editionColumnsReady) {
-      const [existingRows] = await pool.query(
-        `SELECT id, pdf_filename FROM auto_report_log
-         WHERE keyword = ? AND week_start = ? AND week_end = ?
-           AND edition_username = ? AND status = 'success' AND pdf_status = 'success'
-         LIMIT 1`,
-        [keyword, row.startDate, row.endDate, username]
-      );
-      if (existingRows.length > 0) {
-        alreadyExists = true;
-        results.push({
-          action: 'skipped_existing',
-          weekStart: row.startDate,
-          weekEnd: row.endDate,
-          reportId: row.report_id,
-          existingLogId: existingRows[0].id,
-          pdfFilename: existingRows[0].pdf_filename,
-        });
-      }
-    }
-    if (alreadyExists) continue;
-
-    if (!row.report_content || !String(row.report_content).trim()) {
-      results.push({
-        action: 'skipped_empty_report',
-        weekStart: row.startDate,
-        weekEnd: row.endDate,
-        reportId: row.report_id,
-      });
+  for (const week of periods) {
+    const startDate = formatYmd(week.week_start);
+    const endDate = formatYmd(week.week_end);
+    const [[row]] = await pool.query(
+      `SELECT l.*, r.report_content
+       FROM auto_report_log l INNER JOIN weekly_reports r ON r.id = l.report_id
+       WHERE ${sourceWhere} AND l.week_start = ? AND l.week_end = ?
+       ORDER BY l.run_at DESC, l.id DESC LIMIT 1`,
+      [keyword, keyword, startDate, endDate]
+    );
+    if (!row) throw new Error('补历史期间标准记录发生变化，请重新预览');
+    const period = { weekStart: startDate, weekEnd: endDate, reportId: row.report_id };
+    if (!String(row.report_content || '').trim()) {
+      results.push({ ...period, action: 'skipped_empty_report' });
       continue;
     }
-
     const modelName = resolveModelLabel(row, getModel);
-    const runDate = row.run_at ? new Date(row.run_at) : new Date();
-    const displayFilename = buildPdfFilename({
-      keyword,
-      modelName,
-      includeContact,
-      edition: true,
-      date: Number.isNaN(runDate.getTime()) ? new Date() : runDate,
-    });
-    const storageFilename = buildEditionStorageFilename(displayFilename, username);
-
+    const date = new Date(row.run_at);
+    if (!Number.isFinite(date.getTime())) throw new Error('无效的标准版运行时间，日志 ' + row.id);
     if (dryRun) {
+      const existing = identityReady ? await service.findEdition(pool, row.report_id, edition) : null;
       results.push({
-        action: 'planned',
-        weekStart: row.startDate,
-        weekEnd: row.endDate,
-        reportId: row.report_id,
-        pdfFilename: displayFilename,
-        storageFilename,
+        ...period, action: existing?.usable ? 'skipped_existing' : existing ? 'planned_repair' : 'planned',
+        existingLogId: existing?.id,
+        pdfFilename: existing?.usable ? existing.pdf_filename : buildPdfFilename({
+          keyword, modelName, includeContact: EDITION_LAYOUTS[layout].includeContact, edition: true, date,
+        }),
       });
       continue;
     }
-
-    const totalNewsCount = row.total_news_count != null
-      ? row.total_news_count
-      : await countPeriodNews(pool, { keyword, startDate: row.startDate, endDate: row.endDate });
-
-    fs.mkdirSync(outputDir, { recursive: true });
-    const pdfBuffer = await renderPdf({
-      keyword,
-      startDate: row.startDate,
-      endDate: row.endDate,
-      newsCount: row.news_count,
-      totalNewsCount,
-      modelName,
-      reportContent: row.report_content,
-      includeContact,
-      layout,
-    });
-    fs.writeFileSync(path.join(outputDir, storageFilename), pdfBuffer);
-
-    const logId = await service.writeLog({
-      runAt: row.run_at || new Date(),
-      triggerType: 'backfill',
-      startDate: row.startDate,
-      endDate: row.endDate,
-      keyword,
-      status: 'success',
-      reportId: row.report_id,
-      newsCount: row.news_count || 0,
-      totalNewsCount,
-      modelUsed: row.model_used,
-      durationMs: 0,
-      pdfStatus: 'success',
-      pdfPath: path.join('data', 'auto-report-pdfs', storageFilename),
-      pdfFilename: displayFilename,
-      modelKey: row.model_key,
-      promptId: row.prompt_id,
-      promptName: row.prompt_name,
-      minScore: row.min_score,
-      summaryVersion: row.summary_version,
-      sourceWordCount: row.source_word_count || 0,
-      promptCharCount: row.prompt_char_count || 0,
-      editionUsername: username,
-      editionLayout: layout,
-    });
-
+    const totalNewsCount = row.total_news_count ?? await countPeriodNews(pool, { keyword, startDate, endDate });
+    const payload = { keyword, startDate, endDate, newsCount: row.news_count, totalNewsCount };
+    const saved = await service.saveEdition({
+      ...payload, runAt: row.run_at, triggerType: 'backfill', status: 'success', reportId: row.report_id,
+      modelUsed: row.model_used, modelKey: row.model_key, promptId: row.prompt_id, promptName: row.prompt_name,
+      minScore: row.min_score, summaryVersion: row.summary_version,
+      sourceWordCount: row.source_word_count, promptCharCount: row.prompt_char_count,
+    }, edition, { ...payload, reportContent: row.report_content }, modelName, date);
     results.push({
-      action: 'created',
-      logId,
-      weekStart: row.startDate,
-      weekEnd: row.endDate,
-      reportId: row.report_id,
-      pdfFilename: displayFilename,
-      storageFilename,
+      ...period, action: saved.action, logId: saved.logId,
+      pdfFilename: saved.pdfFilename, storageFilename: path.basename(saved.pdfPath),
     });
   }
 
@@ -272,7 +200,7 @@ async function backfillAutoReportEdition({
     layout,
     weeks,
     dryRun,
-    matchedWeeks: selectedRows.length,
+    matchedWeeks: periods.length,
     results,
   };
 }
@@ -285,6 +213,13 @@ async function runCli() {
   }
 
   require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+  const store = createConfigStore();
+  const users = store.readRuntimeJson('users.json') ?? store.readDefaultJson('users.json');
+  const [owner] = validateEditionBindings([{ ...args, enabled: true }], users);
+  const binding = store.readEffectiveJson('auto-report-config.json').editions?.find(item =>
+    item.username === owner.username && item.userId === owner.userId && item.keyword === owner.keyword
+    && item.enabled === true && item.layout === owner.layout);
+  if (!binding) throw new Error('请先为该用户启用对应的专属版配置');
   const mysql = require('mysql2/promise');
   const pool = mysql.createPool({
     host: process.env.DB_HOST,
@@ -292,17 +227,18 @@ async function runCli() {
     password: process.env.DB_PASS,
     database: process.env.DB_NAME,
     port: Number(process.env.DB_PORT || 3306),
+    dateStrings: ['DATE'],
     waitForConnections: true,
     connectionLimit: 2,
   });
 
-  const dataDir = resolveAppDataDir({ fallbackDir: path.join(__dirname, '../data') });
-  const outputDir = path.join(dataDir, 'auto-report-pdfs');
-
   try {
+    const dataDir = resolveAppDataDir({ fallbackDir: path.join(__dirname, '../data') });
+    const outputDir = path.join(dataDir, 'auto-report-pdfs');
     const summary = await backfillAutoReportEdition({
       pool,
       username: args.username,
+      userId: owner.userId,
       keyword: args.keyword,
       weeks: args.weeks,
       layout: args.layout,
@@ -311,17 +247,15 @@ async function runCli() {
     });
     console.log(JSON.stringify(summary, null, 2));
   } finally {
-    await pool.end();
+    await Promise.all([pool.end(), closePdfBrowser()]);
   }
 }
 
 if (require.main === module) {
-  runCli()
-    .then(() => process.exit(0))
-    .catch((error) => {
-      console.error('补生成专属版失败:', error.message);
-      process.exit(1);
-    });
+  runCli().catch((error) => {
+    console.error('补生成专属版失败:', error.message);
+    process.exitCode = 1;
+  });
 }
 
 module.exports = {

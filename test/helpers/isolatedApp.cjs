@@ -1,4 +1,6 @@
 const fs = require('node:fs');
+const { Writable } = require('node:stream');
+const { finished } = require('node:stream/promises');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
@@ -54,14 +56,22 @@ function createIsolatedApp({ configDir, dataDir, readiness = false, env = {}, po
     const query = {};
     for (const key of new Set(url.searchParams.keys())) { const values=url.searchParams.getAll(key); query[key]=values.length>1?values:values[0]; }
     const req = { body, headers, params: layer.params, query, get: name => headers[name.toLowerCase()] };
-    const res = {
+    const chunks = [];
+    const responseHeaders = {};
+    const res = Object.assign(new Writable({
+      write(chunk, encoding, done) { chunks.push(chunk); done(); },
+    }), {
       statusCode: 200,
       status(code) { this.statusCode = code; return this; },
       json(value) { this.body = value; return this; },
-      setHeader() {},
+      setHeader(name, value) { responseHeaders[name] = value; },
       send(value) { this.body=value; return this; },
-    };
+    });
     await layer.route.stack[0].handle(req, res);
+    if (responseHeaders['Content-Type'] === 'application/pdf' && res.body === undefined) {
+      await finished(res);
+      return { status: res.statusCode, headers: responseHeaders, body: Buffer.concat(chunks) };
+    }
     return { status: res.statusCode, body: JSON.parse(JSON.stringify(res.body)) };
   };
 }

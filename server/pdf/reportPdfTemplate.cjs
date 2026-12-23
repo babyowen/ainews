@@ -9,6 +9,8 @@ function escapeHtml(value = '') {
 
 function formatDate(dateString) {
   if (!dateString) return '';
+  // SQL DATE represents a calendar day, independent of the renderer's timezone.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateString)) return dateString.replaceAll('-', '/');
   const date = new Date(dateString);
   if (Number.isNaN(date.getTime())) return String(dateString);
   return date.toLocaleDateString('zh-CN', {
@@ -46,7 +48,10 @@ const LARGE_LAYOUT_CSS = `
       body.layout-large .report-subtitle { font-size: 11pt; }
       body.layout-large .report-meta-label { font-size: 9.5pt; }
       body.layout-large .report-meta-value { font-size: 12.5pt; }
+      body.layout-large .report-model-value,
+      body.layout-large .report-news-count { white-space: normal; overflow-wrap: anywhere; }
       body.layout-large .report-news-count { font-size: 14pt; }
+      body.layout-large .report-news-count > span { display: inline-block; max-width: 100%; }
       body.layout-large .report-news-total { font-size: 11pt; }
       body.layout-large .report-model-value.is-long { font-size: 11.5pt; }
       body.layout-large .report-body h1 { font-size: 26pt; }
@@ -467,8 +472,7 @@ ${largeLayout ? LARGE_LAYOUT_CSS : ''}    </style>
 }
 
 function buildFooterTemplate(generatedAtText, { layout = 'standard' } = {}) {
-  // 页脚字号：标准 9px；大字版 +2pt（约 +3px）。
-  const footerFontSize = isLargeLayout(layout) ? '12px' : '9px';
+  const footerFontSize = isLargeLayout(layout) ? 'calc(9px + 2pt)' : '9px';
   return `
     <div style="
       width: 100%;

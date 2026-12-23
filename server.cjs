@@ -36,6 +36,8 @@ const {
   normalizeAutoReportConfig,
   sanitizeAutoReportRecord,
   validateAutoReportConfigReferences,
+  validateEditionBindings,
+  validEditionOwner,
 } = require('./services/autoReportService.cjs');
 const { resolveAppDataDir, resolveStoredPdfPath } = require('./services/appDataPaths.cjs');
 const {
@@ -193,9 +195,10 @@ function signSessionPayload(payload) {
     .digest('base64url');
 }
 
-function createSessionToken(username) {
+function createSessionToken({ username, userId }) {
   const payload = Buffer.from(JSON.stringify({
     username,
+    userId,
     issuedAt: new Date().toISOString(),
   })).toString('base64url');
   return `${payload}.${signSessionPayload(payload)}`;
@@ -212,7 +215,7 @@ function getUserFromRequest(req) {
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
     const users = loadUsersConfig();
-    return users.find(user => user.username === parsed.username) || null;
+    return users.find(user => user.username === parsed.username && (user.userId ?? null) === (parsed.userId ?? null)) || null;
   } catch {
     return null;
   }
@@ -239,19 +242,63 @@ function loadUsersConfig() {
   return users;
 }
 
+function currentEditionBindings(editions, users) {
+  return editions.filter(item => item && users.some(user =>
+    user.username === item.username && user.userId === item.userId && validEditionOwner(user, item.keyword)));
+}
+
 function saveUsersConfig(users) {
+  // Remove stale bindings before a username can be reassigned. Account IDs
+  // separately protect archived editions and already-issued sessions.
+  const name = 'auto-report-config.json';
+  const config = configStore.readEffectiveJson(name);
+  if (Array.isArray(config?.editions) && config.editions.length) {
+    const editions = currentEditionBindings(config.editions, users);
+    if (editions.length !== config.editions.length) configStore.commitJson(name, { ...config, editions });
+  }
   configStore.commitJson('users.json', users);
 }
 
 function readAutoReportConfig() {
-  return normalizeAutoReportConfig(configStore.readEffectiveJson('auto-report-config.json') || DEFAULT_AUTO_REPORT_CONFIG);
+  const raw = configStore.readEffectiveJson('auto-report-config.json') || DEFAULT_AUTO_REPORT_CONFIG;
+  if (Object.hasOwn(raw, 'editions') && !Array.isArray(raw.editions)) {
+    throw new Error('专属版配置格式错误，请检查运行时配置');
+  }
+  const config = normalizeAutoReportConfig(raw);
+  if (config.editions.length) config.editions = currentEditionBindings(config.editions, loadUsersConfig());
+  return config;
+}
+
+function versionedAutoReportConfig() {
+  const config = readAutoReportConfig();
+  // Include the account roster so an unsaved selection cannot silently move
+  // to a new account with the same username. Never hash passwords into this token.
+  const owners = loadUsersConfig().map(({ userId, username, role, keywords }) => ({ userId, username, role, keywords }));
+  const revision = crypto.createHash('sha256').update(JSON.stringify({ config, owners })).digest('hex');
+  return { ...config, revision };
 }
 
 function saveAutoReportConfig(config) {
-  const normalized = normalizeAutoReportConfig(config);
+  const current = versionedAutoReportConfig();
+  if (!config.revision || config.revision !== current.revision) {
+    throw Object.assign(new Error('配置已变更或未完整加载，请刷新后重试'), { code: 'STALE_AUTO_REPORT' });
+  }
+  let editions;
+  try {
+    if (typeof config.enabled !== 'boolean' || !config.defaults || typeof config.defaults !== 'object'
+        || Array.isArray(config.defaults) || !config.keywords || typeof config.keywords !== 'object'
+        || Array.isArray(config.keywords) || !Object.keys(config.keywords).length
+        || Object.values(config.keywords).some(item => typeof item?.enabled !== 'boolean')) {
+      throw new Error('请保留关键词配置，如需暂停请关闭开关');
+    }
+    editions = validateEditionBindings(Object.hasOwn(config, 'editions') ? config.editions : current.editions, loadUsersConfig());
+  } catch (error) {
+    throw Object.assign(error, { code: 'AUTO_REPORT_REFERENCE_INVALID' });
+  }
+  const normalized = normalizeAutoReportConfig({ ...config, editions });
   assertAutoReportReferences(normalized);
   configStore.commitJson('auto-report-config.json', normalized);
-  return normalized;
+  return versionedAutoReportConfig();
 }
 
 function weeklyPromptsFromText(content) {
@@ -427,7 +474,7 @@ function resolveAutoReportPdfPath(pdfPath) {
 
 const autoReportService = createAutoReportService({
   pool,
-  loadConfig: () => configStore.readEffectiveJson('auto-report-config.json'),
+  loadConfig: readAutoReportConfig,
   promptStore,
   outputDir: AUTO_REPORT_PDF_DIR,
   getWeeklyReportModel,
@@ -486,7 +533,12 @@ function startAutoReportCron() {
     autoReportRunning = true;
     try {
       autoReportLastRun = await autoReportService.runAutoReportCycle({ triggerType: 'cron' });
-      console.log('自动周报任务完成:', autoReportLastRun.status);
+      if (autoReportLastRun.status === 'partial_failure') {
+        console.error('自动周报部分失败，请检查日志与 PDF:', autoReportLastRun.results.map(item => ({
+          keyword: item.keyword, reportId: item.reportId, pdfStatus: item.pdfStatus, logError: item.logErrorMessage,
+          editions: item.editions?.map(e => ({ username: e.username, pdfStatus: e.pdfStatus, logError: e.logErrorMessage })),
+        })));
+      } else console.log('自动周报任务完成:', autoReportLastRun.status);
     } catch (error) {
       autoReportLastRun = { status: 'error', error: error.message, runAt: new Date().toISOString() };
       console.error('自动周报任务失败:', error);
@@ -525,7 +577,7 @@ app.post('/api/auth/login', (req, res) => {
     console.error('写入登录审计失败:', error);
   }
 
-  res.json({ user: profile, token: createSessionToken(user.username) });
+  res.json({ user: profile, token: createSessionToken(user) });
 });
 
 app.get('/api/auth/me', (req, res) => {
@@ -577,7 +629,7 @@ app.get('/api/admin/users', async (req, res) => {
 app.post('/api/admin/users', (req, res) => {
   if (!requireAdminRequest(req, res)) return;
   const { username, displayName, password, role, keywords, routes } = req.body || {};
-  if (!username || !password) {
+  if (typeof username !== 'string' || !username.trim() || username !== username.trim() || !password) {
     return res.status(400).json({ error: '用户名和密码不能为空' });
   }
   const users = loadUsersConfig();
@@ -585,6 +637,7 @@ app.post('/api/admin/users', (req, res) => {
     return res.status(409).json({ error: '用户名已存在' });
   }
   const newUser = {
+    userId: crypto.randomUUID(),
     username,
     displayName: displayName || username,
     password,
@@ -1377,7 +1430,7 @@ function requireAdminRequest(req, res) {
 app.get('/api/config/auto-report', (req, res) => {
   if (!requireAdminRequest(req, res)) return;
   try {
-    res.json(readAutoReportConfig());
+    res.json(versionedAutoReportConfig());
   } catch (error) {
     console.error('读取自动周报配置失败:', error);
     res.status(500).json({ error: '读取自动周报配置失败', details: error.message });
@@ -1391,6 +1444,7 @@ app.post('/api/config/auto-report', (req, res) => {
     res.json({ success: true, config: saved });
   } catch (error) {
     console.error('保存自动周报配置失败:', error);
+    if (error.code === 'STALE_AUTO_REPORT') return res.status(409).json({ error: error.message });
     const status = error.code === 'AUTO_REPORT_REFERENCE_INVALID' ? 400 : 500;
     res.status(status).json({ error: '保存自动周报配置失败', details: error.message });
   }
@@ -1444,6 +1498,7 @@ app.get('/api/auto-report/history', async (req, res) => {
     const conditions = [];
     const params = [];
 
+    if (typeof keyword !== 'string') return res.status(400).json({ error: '关键词格式错误' });
     if (keyword) {
       conditions.push('keyword = ?');
       params.push(keyword);
@@ -1454,19 +1509,19 @@ app.get('/api/auto-report/history', async (req, res) => {
       if (allowedKeywords.length === 0) {
         return res.json({ data: [], pagination: { page: pageNum, limit: limitNum, total: 0, totalPages: 0 } });
       }
-      conditions.push(`keyword IN (${allowedKeywords.map(() => '?').join(',')})`);
+      // HEX compares UTF-8 bytes even when a legacy table uses a case-insensitive collation.
+      const exactKeywords = values => values.map(() => 'HEX(?)').join(',');
+      conditions.push(`HEX(keyword) IN (${exactKeywords(allowedKeywords)})`);
       params.push(...allowedKeywords);
 
-      const editionKeywords = getUserEditionKeywords(readAutoReportConfig(), user.username);
-      if (editionKeywords.length > 0) {
-        conditions.push(
-          `(edition_username = ? OR (edition_username IS NULL AND keyword NOT IN (${editionKeywords.map(() => '?').join(',')})))`
-        );
-        params.push(user.username, ...editionKeywords);
-      } else {
-        conditions.push('(edition_username IS NULL OR edition_username = ?)');
-        params.push(user.username);
-      }
+      const editionKeywords = getUserEditionKeywords(readAutoReportConfig(), user.username, user.userId);
+      const owner = user.userId ? 'edition_user_id = ?' : 'edition_user_id IS NULL';
+      const exclude = editionKeywords.length ? ` AND HEX(keyword) NOT IN (${exactKeywords(editionKeywords)})` : '';
+      conditions.push(`((HEX(edition_username) = HEX(?) AND ${owner})
+        OR (edition_username IS NULL AND edition_user_id IS NULL${exclude}))`);
+      params.push(user.username);
+      if (user.userId) params.push(user.userId);
+      params.push(...editionKeywords);
     }
 
     const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -1474,7 +1529,8 @@ app.get('/api/auto-report/history', async (req, res) => {
     const total = countRows[0]?.total || 0;
     const offset = (pageNum - 1) * limitNum;
     const [rows] = await pool.query(
-      `SELECT id, run_at, trigger_type, week_start, week_end, keyword, status, report_id, news_count, total_news_count, model_used,
+      `SELECT id, run_at, trigger_type, CAST(week_start AS CHAR) AS week_start, CAST(week_end AS CHAR) AS week_end,
+              keyword, status, report_id, news_count, total_news_count, model_used,
               error_message, duration_ms, pdf_status, pdf_path, pdf_filename, pdf_error_message,
               model_key, prompt_id, prompt_name, min_score, summary_version, source_word_count, prompt_char_count,
               edition_username, edition_layout, created_at
@@ -1504,16 +1560,19 @@ app.get('/api/auto-report/download/:logId', async (req, res) => {
   const user = getUserFromRequest(req);
   if (!user) return res.status(401).json({ error: '未登录或登录已失效' });
 
+  if (!/^[1-9]\d*$/.test(req.params.logId) || !Number.isSafeInteger(Number(req.params.logId))) {
+    return res.status(400).json({ error: '无效的周报记录编号' });
+  }
   try {
     const [rows] = await pool.query(
-      `SELECT id, keyword, pdf_status, pdf_path, pdf_filename, edition_username, edition_layout
+      `SELECT id, keyword, pdf_status, pdf_path, pdf_filename, edition_username, edition_user_id, edition_layout
        FROM auto_report_log
        WHERE id = ?`,
       [req.params.logId]
     );
     const record = rows[0];
     if (!record) return res.status(404).json({ error: '自动周报记录不存在' });
-    const editionKeywords = getUserEditionKeywords(readAutoReportConfig(), user.username);
+    const editionKeywords = getUserEditionKeywords(readAutoReportConfig(), user.username, user.userId);
     if (!canUserAccessAutoReport(user, record, editionKeywords)) {
       return res.status(403).json({ error: '无权下载该关键词自动周报' });
     }
@@ -1521,16 +1580,17 @@ app.get('/api/auto-report/download/:logId', async (req, res) => {
     if (!resolvedPdfPath) {
       return res.status(403).json({ error: '非法文件路径' });
     }
-    if (record.pdf_status !== 'success' || !fs.existsSync(resolvedPdfPath)) {
+    const stat = fs.lstatSync(resolvedPdfPath, { throwIfNoEntry: false });
+    if (record.pdf_status !== 'success' || !stat?.isFile() || !stat.size) {
       return res.status(404).json({ error: 'PDF 文件不存在或尚未生成成功' });
     }
 
     const filename = record.pdf_filename || path.basename(resolvedPdfPath);
-    const stat = fs.statSync(resolvedPdfPath);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Length', stat.size);
     res.setHeader('Content-Disposition', buildAttachmentDisposition(filename));
-    fs.createReadStream(resolvedPdfPath).pipe(res);
+    fs.createReadStream(resolvedPdfPath, { flags: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW })
+      .on('error', () => res.destroy()).pipe(res);
   } catch (error) {
     console.error('下载自动周报 PDF 失败:', error);
     res.status(500).json({ error: '下载自动周报 PDF 失败', details: error.message });
