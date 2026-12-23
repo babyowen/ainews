@@ -1515,7 +1515,7 @@ app.get('/api/auto-report/history', async (req, res) => {
       params.push(...allowedKeywords);
 
       const editionKeywords = getUserEditionKeywords(readAutoReportConfig(), user.username, user.userId);
-      const owner = user.userId ? 'edition_user_id = ?' : 'edition_user_id IS NULL';
+      const owner = user.userId ? 'HEX(edition_user_id) = HEX(?)' : 'edition_user_id IS NULL';
       const exclude = editionKeywords.length ? ` AND HEX(keyword) NOT IN (${exactKeywords(editionKeywords)})` : '';
       conditions.push(`((HEX(edition_username) = HEX(?) AND ${owner})
         OR (edition_username IS NULL AND edition_user_id IS NULL${exclude}))`);

@@ -12,6 +12,7 @@
     "verify:production-baseline": "node scripts/verify-production-baseline.cjs --snapshot .production-snapshot/incoming/production-current",
     "preview": "vite preview",
     "pdf:install-browser": "playwright install chromium",
+    "test:mysql:editions": "node --test test/mysql-auto-report-edition.cjs",
     "test:fund-ui": "npm run build && node test/browser-issue25.cjs"
   },
   "dependencies": {

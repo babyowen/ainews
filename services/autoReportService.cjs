@@ -511,10 +511,13 @@ function createAutoReportService(options) {
     return result.insertId;
   }
 
-  async function findEdition(db, reportId, edition) {
+  async function findEdition(db, reportId, edition, { hasOwnerId = true } = {}) {
+    // Preview may run before ADD COLUMN. Existing rows will all receive NULL,
+    // which matches a legacy owner but never an account with a new ID.
+    const ownerId = hasOwnerId ? 'edition_user_id' : 'NULL';
     const [rows] = await db.query(
       `SELECT id, report_id, pdf_path, pdf_filename FROM auto_report_log
-       WHERE report_id = ? AND HEX(edition_username) = HEX(?) AND edition_user_id <=> ?
+       WHERE report_id = ? AND HEX(edition_username) = HEX(?) AND HEX(${ownerId}) <=> HEX(?)
          AND edition_layout = ? AND status = 'success' AND pdf_status = 'success'
        ORDER BY id DESC LIMIT 1`,
       [reportId, edition.username, edition.userId ?? null, edition.layout]

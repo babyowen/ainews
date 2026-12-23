@@ -694,22 +694,22 @@ test('dry-run preflight is read only on old, incomplete and uninitialized schema
 // Node 20 still runs the portable service and route tests above. On newer Node
 // releases also execute the actual SELECT, pagination, update and insert SQL.
 const sqliteAvailable = require('node:module').isBuiltin('node:sqlite');
-function sqlFixture(t) {
+function sqlFixture(t, fields = logColumns) {
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
-  const columns = logColumns.map(name => {
+  const columns = fields.map(name => {
     if (name === 'id') return 'id INTEGER PRIMARY KEY';
-    if (name === 'edition_username') return 'edition_username TEXT COLLATE NOCASE';
+    if (name === 'edition_username' || name === 'edition_user_id') return name + ' TEXT COLLATE NOCASE';
     return name;
   });
   db.exec('CREATE TABLE auto_report_log (' + columns.join(',') + ')');
   db.exec('CREATE TABLE weekly_reports (id INTEGER PRIMARY KEY, report_content TEXT)');
   const pool = withTestLocks({
     async query(sql, params = []) {
-      if (sql.includes('SHOW COLUMNS')) return [logColumns.map(Field => ({ Field }))];
+      if (sql.includes('SHOW COLUMNS')) return [fields.map(Field => ({ Field }))];
       if (sql.includes('CREATE TABLE IF NOT EXISTS')) return [[]];
-      const query = db.prepare(sql.replace(' <=> ?', ' IS ?'));
+      const query = db.prepare(sql.replace(' <=> ', ' IS '));
       if (sql.trim().startsWith('SELECT')) return [query.all(...params)];
       const result = query.run(...params);
       return [{ insertId: result.lastInsertRowid, affectedRows: result.changes }];
@@ -749,7 +749,25 @@ test('history executes row and count filters across accounts, keywords, paginati
     store.commitJson('users.json', users);
     store.commitJson(file, { ...store.readDefaultJson(file), editions: [{ ...binding, userId: 'new' }] });
     insert.run(keyword, 'zh', 'new', '2026-12-13', 'new.pdf');
+    insert.run(keyword, 'zh', 'NEW', '2026-12-13', 'different-owner.pdf');
     assert.deepEqual(await read('zh'), [2, [6, 4]]);
+  });
+
+test('dry-run recognizes a legacy owner before the account ID column is added',
+  { skip: !sqliteAvailable }, async t => {
+    const { db, pool } = sqlFixture(t, logColumns.filter(field => field !== 'edition_user_id'));
+    const outputDir = makeTempDir();
+    t.after(() => fs.rmSync(outputDir, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(outputDir, 'old.pdf'), '%PDF-old');
+    db.exec("INSERT INTO weekly_reports VALUES (1, 'body')");
+    const insert = db.prepare(`INSERT INTO auto_report_log
+      (keyword, report_id, week_start, week_end, run_at, status, pdf_status, edition_username, edition_layout, pdf_path)
+      VALUES (?, 1, '2026-12-13', '2026-12-19', '2026-12-20 05:00:00', 'success', 'success', ?, ?, ?)`);
+    insert.run(keyword, null, null, 'standard.pdf');
+    insert.run(keyword, binding.username, binding.layout, 'old.pdf');
+    const preview = userId => backfillAutoReportEdition({ ...binding, userId, pool, outputDir, dryRun: true });
+    assert.equal((await preview()).results[0].action, 'skipped_existing');
+    assert.equal((await preview('new')).results[0].action, 'planned');
   });
 
 test('backfill selects distinct weeks, serializes competing jobs and repairs missing PDFs by report ID',
@@ -783,6 +801,7 @@ test('backfill selects distinct weeks, serializes competing jobs and repairs mis
     const logs = () => db.prepare('SELECT * FROM auto_report_log WHERE edition_username IS NOT NULL').all();
     assert.equal(logs().length, 2);
     assert.ok(logs().every(row => row.edition_user_id === 'owner'));
+    assert.equal((await run({ userId: 'OWNER', dryRun: true })).results[0].action, 'planned');
     assert.deepEqual(jobs.flatMap(job => job.results.map(r => r.action)).sort(),
       ['created', 'created', 'skipped_existing', 'skipped_existing']);
     const oldFile = path.join(outputDir, jobs[0].results[0].storageFilename);

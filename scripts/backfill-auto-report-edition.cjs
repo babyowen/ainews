@@ -134,10 +134,11 @@ async function backfillAutoReportEdition({
   }
 
   const columns = await inspectLogSchema(pool);
-  const identityReady = columns.has('edition_user_id') && columns.has('edition_layout');
+  const canPreviewEdition = columns.has('edition_username') && columns.has('edition_layout');
+  const hasOwnerId = columns.has('edition_user_id');
   const standardWhere = [
     columns.has('edition_username') ? 'AND l.edition_username IS NULL' : '',
-    columns.has('edition_user_id') ? 'AND l.edition_user_id IS NULL' : '',
+    hasOwnerId ? 'AND l.edition_user_id IS NULL' : '',
   ].join(' ');
   const edition = { username, userId, layout };
   // LIMIT applies to periods, not attempts. Do not require MySQL 8 window functions.
@@ -170,7 +171,9 @@ async function backfillAutoReportEdition({
     const date = new Date(row.run_at);
     if (!Number.isFinite(date.getTime())) throw new Error('无效的标准版运行时间，日志 ' + row.id);
     if (dryRun) {
-      const existing = identityReady ? await service.findEdition(pool, row.report_id, edition) : null;
+      const existing = canPreviewEdition
+        ? await service.findEdition(pool, row.report_id, edition, { hasOwnerId })
+        : null;
       results.push({
         ...period, action: existing?.usable ? 'skipped_existing' : existing ? 'planned_repair' : 'planned',
         existingLogId: existing?.id,

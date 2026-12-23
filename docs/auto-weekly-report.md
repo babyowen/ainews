@@ -86,6 +86,18 @@ admin-only:
 
 `history` 和 `download` 会按用户关键词权限过滤。admin 可查看全部关键词；restricted 用户只能查看或下载自己有权限关键词的记录。下载端点会校验 PDF 路径必须位于 `data/auto-report-pdfs` 下。
 
+## 本地 MySQL 集成测试
+
+在安装了项目依赖的 macOS 或 Linux 上，以普通用户运行。需要 MySQL 8 的服务端程序，已验证 MySQL 8.4.11。若 `mysqld` 已在 PATH 中，可直接运行 `npm run test:mysql:editions`。也可指定可执行文件路径。
+
+```bash
+MYSQLD="$(brew --prefix mysql@8.4)/bin/mysqld" npm run test:mysql:editions
+```
+
+测试在私有临时目录中初始化独立实例，禁用 TCP 和 MySQL X，仅通过 Unix 套接字连接。它不读取项目数据库连接配置，也无需启动本机数据库服务。测试结束时关闭连接和实例，移除临时数据。日常 `npm test` 不依赖 MySQL。
+
+用例覆盖旧表并发补列、迁移前只读预览、历史与下载权限、六个会话并发补历史、缺失文件修复、写入失败后重试，以及定时生成与补历史同时处理同一份报告。模型和 PDF 渲染使用测试替身，SQL、数据库锁和文件读写均实际执行。
+
 ## 运维检查
 
 常用验证命令：

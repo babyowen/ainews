@@ -10,7 +10,7 @@ const root = path.resolve(__dirname, '../..');
 const actualRequire = createRequire(path.join(root, 'server.cjs'));
 
 // Execute the real Express handlers with test-owned files and SQL. Never load .env,
-// listen on a port, register cron jobs, or connect to a real database/model provider.
+// listen on a port, register cron jobs, or open external connections. Tests can inject an isolated pool.
 function createIsolatedApp({ configDir, dataDir, readiness = false, env = {}, pool: suppliedPool, model, pdfRenderer, reportPdfRenderer }) {
   const pool = suppliedPool || { async query(sql) {
     if (sql.includes('SELECT DISTINCT keyword FROM scored_news')) return [[{ keyword: '公积金' }, { keyword: '养老' }]];
