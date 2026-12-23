@@ -439,6 +439,12 @@
   white-space: nowrap;
 }
 
+.auto-report-config .arc-standard-badge {
+  color: #475d76;
+  border-color: #d2deeb;
+  background: #f2f6fa;
+}
+
 @media (max-width: 900px) {
   .auto-report-config .arc-edition-add-row {
     grid-template-columns: 1fr;

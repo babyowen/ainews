@@ -399,7 +399,7 @@ export default function AutoReportConfigPage() {
           <div className="arc-editions-section">
             <div className="arc-editions-header">
               <h3>用户专属版式</h3>
-              <p>复用同一份周报正文，为指定用户额外渲染一份专属版式 PDF（不增加模型调用）。该用户只看到自己的专属版，其他用户仍看标准版。停用后本人仍可访问原有专属记录，并恢复标准版访问。</p>
+              <p>用户可下载已授权关键词的标准版和本人的专属版。两版共用正文，不增加模型调用。停用后不再生成新的专属版，已有记录仍可下载。</p>
             </div>
 
             {(config.editions || []).length > 0 && (
@@ -550,10 +550,12 @@ export default function AutoReportConfigPage() {
                     <td>
                       <span className="arc-history-keyword">
                         {record.keyword}
-                        {record.edition_username && (
+                        {record.edition_username ? (
                           <span className="arc-edition-badge">
                             {isAdmin ? `${record.edition_username} 专属版` : '专属版'}
                           </span>
+                        ) : (
+                          <span className="arc-edition-badge arc-standard-badge">标准版</span>
                         )}
                       </span>
                     </td>

@@ -1,6 +1,6 @@
 const { renderWeeklyReportMarkdown } = require('./weeklyReportMarkdown.cjs');
 const { PdfRendererUnavailableError, getPdfBrowser } = require('./playwrightBrowser.cjs');
-const { buildFooterTemplate, buildReportPdfHtml, formatGeneratedAt } = require('./reportPdfTemplate.cjs');
+const { buildFooterTemplate, buildReportPdfHtml, formatGeneratedAt, reportSideMarginMm } = require('./reportPdfTemplate.cjs');
 
 function sanitizeFilenamePart(value = '') {
   return String(value || '')
@@ -20,10 +20,11 @@ function buildReportPdfFilename({ keyword, modelName, includeContact = false, ed
 
 async function renderReportPdf(payload) {
   const browser = await getPdfBrowser();
+  const sideMargin = reportSideMarginMm(payload.layout);
   const page = await browser.newPage({
     viewport: {
-      // Measure table overflow at the A4 print width, excluding both 14mm margins.
-      width: Math.floor((210 - 2 * 14) * 96 / 25.4),
+      // Measure tables at the actual A4 printable width.
+      width: Math.floor((210 - 2 * sideMargin) * 96 / 25.4),
       height: 1754,
       deviceScaleFactor: 1,
     },
@@ -63,9 +64,9 @@ async function renderReportPdf(payload) {
       footerTemplate: buildFooterTemplate(generatedAt, { layout: payload.layout }),
       margin: {
         top: '14mm',
-        right: '14mm',
+        right: sideMargin + 'mm',
         bottom: '18mm',
-        left: '14mm',
+        left: sideMargin + 'mm',
       },
     });
   } catch (error) {

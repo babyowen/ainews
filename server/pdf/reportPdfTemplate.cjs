@@ -45,11 +45,11 @@ const LARGE_LAYOUT_CSS = `
       body.layout-large { font-size: 14pt; }
       body.layout-large .report-brand { font-size: 10pt; }
       body.layout-large .report-title { font-size: 33.5pt; }
-      body.layout-large .report-subtitle { font-size: 11pt; }
       body.layout-large .report-meta-label { font-size: 9.5pt; }
       body.layout-large .report-meta-value { font-size: 12.5pt; }
       body.layout-large .report-news-count { font-size: 14pt; }
-      body.layout-large .report-news-total { font-size: 11pt; }
+      body.layout-large .report-news-total { font-size: 11pt; color: #526980; }
+      .layout-large .report-count-unit { font-size: 11pt; margin-left: 1mm; }
       body.layout-large .report-model-value.is-long { font-size: 11.5pt; }
       body.layout-large .report-body h1 { font-size: 26pt; }
       body.layout-large .report-body h2 { font-size: 20pt; }
@@ -63,21 +63,91 @@ const LARGE_LAYOUT_CSS = `
       body.layout-large .report-body > p:last-child:has(> em:only-child) { break-before: avoid-page; }
       body.layout-large .report-body pre { font-size: 11.5pt; }
       body.layout-large .report-body code { font-size: 11.4pt; }
+
+      /* Keep the saturated colour behind the title only, above the metadata. */
+      .layout-large .report-cover {
+        margin-bottom: 6mm;
+        padding: 0;
+        background: linear-gradient(110deg, #18395d 0%, #205678 58%, #227d86 100%);
+        border-radius: 2.5mm 2.5mm 0 0;
+        border-top: 0;
+      }
+      .layout-large .report-cover-inner {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        align-items: center;
+      }
+      .layout-large .report-cover-lines {
+        grid-area: 1 / 1 / 3 / -1;
+        place-self: end;
+        width: 48%;
+        height: 24mm;
+      }
+      .layout-large .report-brand {
+        grid-area: 1 / 1;
+        margin: 4mm 0 0 6mm;
+        color: #d5ebf2;
+        letter-spacing: .1em;
+      }
+      .layout-large .report-brand::before { background: #f3cf8c; }
+      .layout-large .report-title { grid-area: 2 / 1 / 3 / -1; margin: 1.2mm 6mm 4.5mm; }
+      .layout-large .report-meta {
+        grid-column: 1 / -1;
+        grid-template-columns: 34% 33% 33%;
+        gap: 0;
+        margin: 0;
+        padding: 3.2mm 0;
+        background: #edf4f8;
+        border-bottom: .25mm solid #c2d4df;
+      }
+      .layout-large .report-meta .report-meta-card {
+        padding: 0 4mm;
+        background: none;
+        color: #536b7e;
+        border-radius: 0;
+      }
+      .layout-large .report-meta-card + .report-meta-card { border-left: .25mm solid #cad8df; }
+      .layout-large .report-meta-label { margin-bottom: 1mm; }
+      .layout-large .report-news-count { color: #156962; }
+      .layout-large .report-body h2 {
+        padding-left: 3mm;
+        border-left: 1.2mm solid #237976;
+        color: #173958;
+        line-height: 1.22;
+      }
+      .layout-large .report-body h3 { margin-bottom: 1.8mm; color: #204766; }
+      .layout-large .report-body h3 + p:has(+ ul, + ol) { break-after: avoid-page; }
+      .layout-large .report-body :is(p, li) { color: #26394b; text-align: justify; text-wrap: pretty; }
+      .layout-large .report-body :is(p, ul, ol) { margin-bottom: 3mm; }
+      .layout-large .report-body li::marker { color: #267c79; }
+      /* Markdown emits both tight (li) and loose (li > p) news lists.
+         Keep two lines on either side of a break, not the entire news item. */
+      .layout-large .report-body li,
+      .layout-large .report-body li > p {
+        break-inside: auto;
+        orphans: 2;
+        widows: 2;
+      }
+      .layout-large .report-body li > p:last-child { margin-bottom: 0; }
+      .layout-large .report-body li:not(:last-child) { margin-bottom: 3mm; }
 `;
 
-function isLargeLayout(layout) {
-  return layout === 'large-no-contact';
+function reportSideMarginMm(layout) {
+  return layout === 'large-no-contact' ? 20 : 14;
 }
 
 function buildReportPdfHtml({ keyword, startDate, endDate, newsCount, totalNewsCount, modelName, reportContentHtml, includeContact = false, layout = 'standard' }) {
-  const largeLayout = isLargeLayout(layout);
+  const largeLayout = layout === 'large-no-contact';
   // 大字专属版一律不展示联系人。
   const showContact = includeContact && !largeLayout;
   const reportTitle = keyword === '江苏省国资委' ? '省属国企新闻周报' : `${keyword}新闻周报`;
   const dateRange = formatDateRange(startDate, endDate);
   const modelLabel = String(modelName || 'DeepSeek R1');
   // Historical callers without a known total must not imply selected = all.
-  const totalCountLabel = totalNewsCount == null ? '—' : totalNewsCount;
+  const totalCountLabel = escapeHtml(totalNewsCount ?? '—');
+  const countContext = largeLayout
+    ? (totalNewsCount == null ? '' : `<span class="report-news-total">（共${totalCountLabel}条）</span>`)
+    : `<span class="report-news-total">/${totalCountLabel}</span>`;
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -446,17 +516,20 @@ ${largeLayout ? LARGE_LAYOUT_CSS : ''}    </style>
     <main class="report-document">
       <section class="report-cover">
         <div class="report-cover-inner">
-          <div class="report-brand">AI新闻周报</div>
+          ${largeLayout ? `<svg class="report-cover-lines" aria-hidden="true" viewBox="0 0 320 96" preserveAspectRatio="none" fill="none" stroke="#a4e7df" stroke-opacity=".28">
+            <path d="M0 100 C150 98 183 32 330 20 M40 100 C165 95 205 49 330 33 M80 100 C187 92 234 64 330 46 M120 100 C215 90 267 75 330 60"/>
+          </svg>` : ''}
+          <div class="report-brand">${largeLayout ? 'KeyDigest' : 'AI新闻周报'}</div>
           <h1 class="report-title">${escapeHtml(reportTitle)}</h1>
-          <p class="report-subtitle">人工智能驱动的新闻分析与洞察</p>
+          ${largeLayout ? '' : '<p class="report-subtitle">人工智能驱动的新闻分析与洞察</p>'}
           <div class="report-meta">
             <div class="report-meta-card">
               <span class="report-meta-label"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 11h18m-13 4h2m4 0h2"/></svg>报告周期</span>
               <strong class="report-meta-value">${escapeHtml(dateRange)}</strong>
             </div>
             <div class="report-meta-card">
-              <span class="report-meta-label"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h3m3 0h2M8 18h8"/></svg>新闻数量</span>
-              <strong class="report-meta-value report-news-count"><span>${escapeHtml(newsCount)}</span><span class="report-news-total">/${escapeHtml(totalCountLabel)}</span></strong>
+              <span class="report-meta-label"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h3m3 0h2M8 18h8"/></svg>${largeLayout ? '高分新闻' : '新闻数量'}</span>
+              <strong class="report-meta-value report-news-count"><span>${escapeHtml(newsCount)}${largeLayout ? '<span class="report-count-unit">条</span>' : ''}</span>${countContext}</strong>
             </div>
             <div class="report-meta-card">
               <span class="report-meta-label"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/></svg>AI 模型</span>
@@ -476,20 +549,21 @@ ${largeLayout ? LARGE_LAYOUT_CSS : ''}    </style>
 }
 
 function buildFooterTemplate(generatedAtText, { layout = 'standard' } = {}) {
-  const footerFontSize = isLargeLayout(layout) ? 'calc(9px + 2pt)' : '9px';
+  const large = layout === 'large-no-contact';
+  const footerFontSize = large ? 'calc(9px + 2pt)' : '9px';
   return `
     <div style="
       width: 100%;
       font-size: ${footerFontSize};
       color: #6c8098;
-      padding: 0 10mm;
+      ${large ? `margin: 0 ${reportSideMarginMm(layout)}mm; padding-top: 2mm; border-top: 1px solid #ccd9e0;` : 'padding: 0 10mm;'}
       box-sizing: border-box;
       font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
       display: flex;
       align-items: center;
       justify-content: space-between;
     ">
-      <span>${escapeHtml(generatedAtText)}</span>
+      ${large ? '<span style="color:#204766;font-weight:600;letter-spacing:.06em">KeyDigest</span>' : ''}<span>${escapeHtml(generatedAtText)}</span>
       <span>
         第 <span class="pageNumber"></span> / <span class="totalPages"></span> 页
       </span>
@@ -498,6 +572,7 @@ function buildFooterTemplate(generatedAtText, { layout = 'standard' } = {}) {
 }
 
 module.exports = {
+  reportSideMarginMm,
   buildFooterTemplate,
   buildReportPdfHtml,
   formatGeneratedAt,
