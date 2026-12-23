@@ -291,7 +291,7 @@ function defaultBuildPdfFilename({ keyword, modelName, includeContact = true, ed
     .replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_')
     .replace(/\s+/g, ' ')
     .trim();
-  const contactSuffix = includeContact ? '_带联系方式' : '';
+  const contactSuffix = includeContact && !edition ? '_带联系方式' : '';
   const editionSuffix = edition ? '_专属版' : '';
   return `AI新闻周报_${safe(keyword || '未命名')}_${safe(modelName || 'DeepSeek R1')}${contactSuffix}${editionSuffix}_${date.toISOString().slice(0, 10)}.pdf`;
 }

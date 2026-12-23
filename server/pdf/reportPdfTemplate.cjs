@@ -48,16 +48,19 @@ const LARGE_LAYOUT_CSS = `
       body.layout-large .report-subtitle { font-size: 11pt; }
       body.layout-large .report-meta-label { font-size: 9.5pt; }
       body.layout-large .report-meta-value { font-size: 12.5pt; }
-      body.layout-large .report-model-value,
-      body.layout-large .report-news-count { white-space: normal; overflow-wrap: anywhere; }
       body.layout-large .report-news-count { font-size: 14pt; }
-      body.layout-large .report-news-count > span { display: inline-block; max-width: 100%; }
       body.layout-large .report-news-total { font-size: 11pt; }
       body.layout-large .report-model-value.is-long { font-size: 11.5pt; }
       body.layout-large .report-body h1 { font-size: 26pt; }
       body.layout-large .report-body h2 { font-size: 20pt; }
       body.layout-large .report-body h3 { font-size: 16pt; }
       body.layout-large .report-body h4 { font-size: 14pt; }
+      /* Chromium defaults are 0.83em and 0.67em of the standard 12pt body. */
+      body.layout-large .report-body h5 { font-size: calc(12pt * 0.83 + 2pt); }
+      body.layout-large .report-body h6 { font-size: calc(12pt * 0.67 + 2pt); }
+      body.layout-large .report-body h5,
+      body.layout-large .report-body h6 { break-after: avoid-page; }
+      body.layout-large .report-body > p:last-child:has(> em:only-child) { break-before: avoid-page; }
       body.layout-large .report-body pre { font-size: 11.5pt; }
       body.layout-large .report-body code { font-size: 11.4pt; }
 `;
@@ -227,15 +230,15 @@ function buildReportPdfHtml({ keyword, startDate, endDate, newsCount, totalNewsC
         overflow-wrap: anywhere;
       }
 
-      .report-model-value {
-        white-space: nowrap;
-      }
-
       .report-news-count {
-        white-space: nowrap;
-        overflow-wrap: normal;
         font-size: 12pt;
         letter-spacing: -0.02em;
+      }
+
+      /* Only wrap between the two counts when they cannot fit together. */
+      .report-news-count > span {
+        display: inline-block;
+        max-width: 100%;
       }
 
       .report-news-total {
@@ -245,7 +248,6 @@ function buildReportPdfHtml({ keyword, startDate, endDate, newsCount, totalNewsC
 
       /* Preserve unusually long custom model labels instead of clipping them. */
       .report-model-value.is-long {
-        white-space: normal;
         font-size: 9.5pt;
       }
 
@@ -260,6 +262,8 @@ function buildReportPdfHtml({ keyword, startDate, endDate, newsCount, totalNewsC
 
       .report-body {
         width: 100%;
+        /* Wrap long links without changing normal tables' intrinsic column widths. */
+        overflow-wrap: break-word;
       }
 
       .report-body > :first-child {

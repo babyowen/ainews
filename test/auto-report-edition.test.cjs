@@ -311,6 +311,10 @@ test('PDF template keeps standard layout intact and applies +2pt + no-contact fo
     date: new Date('2026-12-20T05:00:00Z'),
   });
   assert.equal(filename, 'AI新闻周报_公积金_DeepSeek V4 Pro_专属版_2026-12-20.pdf');
+  assert.equal(buildReportPdfFilename({
+    keyword: '公积金', modelName: 'DeepSeek V4 Pro', includeContact: true, edition: true,
+    date: new Date('2026-12-20T05:00:00Z'),
+  }), filename);
 });
 
 test('canUserAccessAutoReport isolates exclusive editions per user', () => {
