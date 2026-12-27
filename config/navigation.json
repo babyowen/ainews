@@ -71,6 +71,7 @@
     {
       "path": "/login-stats",
       "label": "登录统计",
+      "adminOnly": true,
       "icon": "ShieldCheck",
       "group": "main"
     },

@@ -109,7 +109,7 @@ const LOGIN_AUDIT_PATH = path.join(DATA_DIR, 'login-audit.json');
 const AUTO_REPORT_PDF_DIR = path.join(DATA_DIR, 'auto-report-pdfs');
 const AUTO_REPORT_ROUTE = '/auto-report';
 
-const { canAccessPage, availableRoutes: AVAILABLE_ROUTES } = require('./services/routeAccess.cjs');
+const { canAccessPage, availableRoutes: AVAILABLE_ROUTES, assignableRoutes, filterUserRoutes } = require('./services/routeAccess.cjs');
 
 const AUTH_USERS = {
   admin: {
@@ -164,7 +164,7 @@ function getPublicUserProfile(user) {
     role: user.role,
     defaultPath: user.defaultPath,
     keywords: user.role === 'admin' ? [...new Set([...(user.keywords || []), '江苏机关事务'])] : user.keywords,
-    routes: user.role === 'admin' ? AVAILABLE_ROUTES.map(route => route.path) : (user.routes || []),
+    routes: user.role === 'admin' ? AVAILABLE_ROUTES.map(route => route.path) : filterUserRoutes(user),
   };
 }
 
@@ -606,7 +606,7 @@ app.get('/api/auth/login-stats', (req, res) => {
 
 function sanitizeUser(user) {
   const { password, ...rest } = user;
-  return { ...rest, password: '' };
+  return { ...rest, routes: filterUserRoutes(user), password: '' };
 }
 
 app.get('/api/admin/users', async (req, res) => {
@@ -617,7 +617,7 @@ app.get('/api/admin/users', async (req, res) => {
     res.json({
       users: users.map(sanitizeUser),
       allKeywords: rows.map(r => r.keyword),
-      availableRoutes: AVAILABLE_ROUTES,
+      availableRoutes: assignableRoutes,
     });
   } catch (error) {
     console.error('读取用户配置失败:', error);
@@ -646,6 +646,8 @@ app.post('/api/admin/users', (req, res) => {
   };
   if (newUser.role === 'admin') {
     newUser.routes = AVAILABLE_ROUTES.map(r => r.path);
+  } else {
+    newUser.routes = filterUserRoutes(newUser);
   }
   users.push(newUser);
   saveUsersConfig(users);
@@ -675,6 +677,7 @@ app.put('/api/admin/users/:username', (req, res) => {
       user.routes.push('/user-management');
     }
   }
+  user.routes = filterUserRoutes(user);
   saveUsersConfig(users);
   res.json({ success: true, user: sanitizeUser(user) });
 });
