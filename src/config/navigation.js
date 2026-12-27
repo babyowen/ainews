@@ -4,6 +4,7 @@ export function canAccessRoute(user,path){
  const route=catalog.routes.find(r=>r.path===path);
  if(!user||!route)return false;
  if(user.role==='admin')return true;
+ if(route.adminOnly)return false;
  return Array.isArray(user.routes)&&user.routes.includes(path)&&(!route.requiredKeyword||user.keywords?.includes(route.requiredKeyword));
 }
 export function getVisibleNavigation(user){

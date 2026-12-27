@@ -50,6 +50,7 @@ test('GET /api/admin/users returns users, allKeywords, and availableRoutes', asy
   assert.ok(res.body.availableRoutes[0].path);
   assert.ok(res.body.availableRoutes[0].label);
   assert.ok(res.body.availableRoutes[0].group);
+  assert.ok(!res.body.availableRoutes.some(route => route.path === '/login-stats'));
   // 密码字段脱敏
   res.body.users.forEach(u => assert.equal(u.password, ''));
 
@@ -57,6 +58,31 @@ test('GET /api/admin/users returns users, allKeywords, and availableRoutes', asy
   assert.equal(loginStats.status, 200);
   assert.ok(Array.isArray(loginStats.body.summary));
   assert.ok(Array.isArray(loginStats.body.records));
+});
+
+test('login stats cannot be assigned to restricted users or retained after demotion', async () => {
+  const username = 'stats-test';
+  const password = randomUUID();
+  const url = '/api/admin/users/' + username;
+  const routes = ['/summary', '/login-stats'];
+  const created = await request('POST', '/api/admin/users', { username, password, routes }, adminToken);
+  assert.deepEqual(created.body.user.routes, ['/summary']);
+  const promoted = await request('PUT', url, { role: 'admin', routes }, adminToken);
+  assert.ok(promoted.body.user.routes.includes('/login-stats'));
+  const demoted = await request('PUT', url, { role: 'restricted' }, adminToken);
+  assert.deepEqual(demoted.body.user.routes, ['/summary']);
+  const edited = await request('PUT', url, { routes }, adminToken);
+  assert.deepEqual(edited.body.user.routes, ['/summary']);
+  // Simulate a pre-existing grant in the runtime configuration.
+  const users = readEffectiveUsers();
+  users.find(u => u.username === username).routes = routes;
+  fs.writeFileSync(path.join(configDir, 'runtime/users.json'), JSON.stringify(users));
+  const login = await request('POST', '/api/auth/login', { username, password });
+  assert.deepEqual(login.body.user.routes, ['/summary']);
+  const me = await request('GET', '/api/auth/me', null, login.body.token);
+  assert.deepEqual(me.body.user.routes, ['/summary']);
+  assert.equal((await request('GET', '/api/auth/login-stats', null, login.body.token)).status, 403);
+  await request('DELETE', url, null, adminToken);
 });
 
 // ===== 测试 1b: 管理接口要求 admin 鉴权，匿名访问被拒 =====
